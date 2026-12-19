@@ -167,6 +167,15 @@ jobs:
           if (-not (Test-Path installation_ok.txt)) { throw "installation_ok.txt absent" }
           if ((Get-Content mode.txt).Trim() -ne 'cpu') { throw "mode.txt inattendu" }
 
+      - name: Modules vraiment importables
+        shell: pwsh
+        run: |
+          env_isolation\Scripts\python.exe -c "from audio_separator.separator import Separator; print('isolation : import OK')"
+          if ($LASTEXITCODE -ne 0) { throw "Le module d'isolation ne s'importe pas" }
+          env\Scripts\python.exe -m pip check
+          env\Scripts\python.exe -c "import chatterbox.mtl_tts, chatterbox.vc, gradio, faster_whisper, librosa, sounddevice, soundcard, pynput, sklearn, imageio_ffmpeg, qrcode, num2words, pyloudnorm, perth; print('moteur : imports OK')"
+          if ($LASTEXITCODE -ne 0) { throw "Un module du moteur ne s'importe pas" }
+
       - name: Deuxième passage (tout doit être sauté, rapide)
         shell: pwsh
         env:
@@ -178,6 +187,8 @@ jobs:
           $code = $LASTEXITCODE
           Get-Content installation2.log -Encoding utf8
           if ($code -ne 0) { throw "Deuxième passage en échec (code $code)" }
+          $l = Get-Content installation2.log -Raw -Encoding utf8
+          if ($l -match 'Collecting ') { throw "Le deuxième passage a réinstallé des modules au lieu de les sauter" }
           "Durée : {0:N0} s" -f $t.Elapsed.TotalSeconds
 
       - name: Démarrage de l'interface (comme Sosie.exe)
