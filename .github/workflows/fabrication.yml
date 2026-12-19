@@ -114,6 +114,25 @@ jobs:
           path: captures/
           if-no-files-found: ignore
 
+      - name: Livraison (branche « livraison » : le dernier installateur et les captures)
+        if: github.ref_type == 'branch'
+        shell: pwsh
+        run: |
+          $v = '${{ steps.version.outputs.version }}'
+          $d = Join-Path $env:RUNNER_TEMP 'livraison'
+          New-Item -ItemType Directory -Force $d | Out-Null
+          Copy-Item "Sosie-Setup-$v.exe", "Sosie-Setup-$v.sha256" $d
+          if (Test-Path captures) { Copy-Item captures $d -Recurse }
+          Copy-Item autocontrole.txt, installe.txt $d -ErrorAction SilentlyContinue
+          Push-Location $d
+          git init -q -b livraison
+          git config user.name 'Fabrication Sosie'
+          git config user.email 'actions@github.com'
+          git add -A
+          git commit -qm "Sosie $v ($env:GITHUB_SHA)"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/$env:GITHUB_REPOSITORY" livraison
+          Pop-Location
+
       - name: Publication (tag)
         if: github.ref_type == 'tag'
         shell: pwsh
