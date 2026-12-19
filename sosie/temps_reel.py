@@ -1,0 +1,175 @@
+"""Voix en direct.
+
+Moteur principal : Seed-VC (temps_reel_seedvc.py). Sans aucun entraînement,
+30 secondes de la voix de ton ami suffisent ; le son reste naturel (pas
+d'effet robot) et les réglages sont choisis automatiquement selon ta carte.
+Moteur de secours : Applio, si un modèle RVC entraîné existe et que Seed-VC
+n'est pas installé."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+
+from .journal import log, noter_generation
+from .moteur import RACINE, config, fiche_profil, hauteur_mediane, valider_profil, verifier_usage
+
+
+def modele_rvc(profil: str) -> dict | None:
+    """Le modèle RVC configuré pour cette voix, s'il existe vraiment."""
+    cfg = config()
+    applio = Path(cfg.get("applio_dossier", ""))
+    m = cfg.get("rvc", {}).get(profil, {})
+    python = applio / "env" / "python.exe"
+    if applio.exists() and python.exists() and m.get("pth") and Path(m["pth"]).exists():
+        return {"applio": str(applio), "python": str(python), **m}
+    return None
+
+
+DOSSIER_SEEDVC = RACINE / "seedvc"
+
+
+def seedvc_disponible() -> bool:
+    return (DOSSIER_SEEDVC / "real-time-gui.py").exists()
+
+
+def moteur_direct(profil: str) -> str | None:
+    """« seedvc », « applio » ou None si aucun moteur n'est utilisable."""
+    if seedvc_disponible():
+        return "seedvc"
+    if modele_rvc(profil):
+        return "applio"
+    return None
+
+
+def demi_tons_auto(profil: str, ma_hauteur: float | None) -> int:
+    """Écart de hauteur entre ta voix et celle du profil (homme -> femme ≈ +12)."""
+    cible = fiche_profil(profil).get("hauteur_hz")
+    if not cible or not ma_hauteur:
+        return 0
+    return int(np.clip(round(12 * np.log2(cible / ma_hauteur)), -14, 14))
+
+
+def mesurer_ma_voix(nom_micro: str, secondes: float = 5.0) -> tuple[float | None, float]:
+    """Enregistre quelques secondes au micro : (hauteur moyenne en Hz, niveau en dB)."""
+    import sounddevice as sd
+    from .soundboard import Soundboard
+    index = Soundboard.index_par_nom(nom_micro, entree=True)
+    if index is None:
+        raise ValueError("Micro introuvable : clique sur Actualiser.")
+    sr = int(sd.query_devices(index)["default_samplerate"])
+    try:
+        extra = sd.WasapiSettings(auto_convert=True)
+    except Exception:
+        extra = None
+    audio = sd.rec(int(secondes * sr), samplerate=sr, channels=1, dtype="float32", device=index,
+                   extra_settings=extra)
+    sd.wait()
+    audio = audio[:, 0]
+    niveau = float(20 * np.log10(np.sqrt(np.mean(audio ** 2)) + 1e-9))
+    return hauteur_mediane(audio, sr), niveau
+
+
+class TempsReel:
+    def __init__(self):
+        self.proc: subprocess.Popen | None = None
+        self.lignes: list[str] = []
+        self.profil = ""
+
+    @property
+    def actif(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def demarrer(self, profil: str, usage: str, micro: str, sortie: str, ecoute: str | None,
+                 demi_tons: int, latence_ms: int):
+        """Générateur : renvoie l'avancement, puis « en direct »."""
+        valider_profil(profil)
+        verifier_usage(profil, usage)
+        if not micro or not sortie:
+            raise ValueError("Choisis ton micro et le micro virtuel (CABLE Input).")
+        moteur = moteur_direct(profil)
+        if moteur is None:
+            raise ValueError("Le moteur de voix en direct n'est pas installé : relance installer.bat "
+                             "(il faut une carte graphique NVIDIA ou AMD).")
+        self.arreter()
+        fichier = Path(tempfile.mkdtemp(prefix="sosie_direct_")) / "reglages.json"
+        if moteur == "seedvc":
+            from .moteur import references
+            refs = references(profil)
+            if not refs:
+                raise ValueError("Cette voix n'a pas encore d'extrait de référence : refais l'analyse dans 🎤 Voix.")
+            reglages = {"reference": str(refs[0]), "micro": micro, "sortie": sortie, "ecoute": ecoute or "",
+                        "prompt_s": 5.0}
+            commande = [sys.executable, str(RACINE / "temps_reel_seedvc.py"), str(fichier)]
+            dossier = str(DOSSIER_SEEDVC)
+        else:
+            modele = modele_rvc(profil)
+            reglages = {"applio": modele["applio"], "pth": modele["pth"], "index": modele.get("index", ""),
+                        "index_rate": modele.get("index_rate", 0.5), "micro": micro, "sortie": sortie,
+                        "ecoute": ecoute or "", "demi_tons": int(demi_tons), "latence_ms": int(latence_ms)}
+            commande = [modele["python"], str(RACINE / "temps_reel_applio.py"), str(fichier)]
+            dossier = modele["applio"]
+        fichier.write_text(json.dumps(reglages, ensure_ascii=False), encoding="utf-8")
+
+        options = {}
+        if os.name == "nt":
+            options["creationflags"] = subprocess.CREATE_NO_WINDOW
+        self.lignes = []
+        self.profil = profil
+        self.proc = subprocess.Popen(
+            commande, cwd=dossier, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}, **options)
+
+        def lire():
+            for ligne in self.proc.stdout:
+                ligne = ligne.rstrip()
+                if ligne:
+                    self.lignes.append(ligne)
+                    del self.lignes[:-200]          # garde seulement les dernières lignes
+                    if ligne.startswith("ERREUR") or "Error" in ligne:
+                        log.error("temps réel : " + ligne)
+        threading.Thread(target=lire, daemon=True).start()
+
+        debut = time.time()
+        while time.time() - debut < 600:          # 1er lancement : téléchargement + calibrage
+            pret = next((l for l in self.lignes if l.startswith("PRET")), None)
+            if pret:
+                noter_generation("voix_en_direct", profil, "", usage, "", moteur=moteur)
+                details = pret[4:].strip()
+                delai = next((d.split("≈")[1] for d in details.split() if d.startswith("delai")), "")
+                yield (f"🟢 EN DIRECT : tu parles avec la voix de « {profil} »."
+                       + (f" Délai ≈ {delai}, qualité réglée au maximum pour ta carte." if delai else ""))
+                return
+            if self.proc.poll() is not None:
+                erreur = next((l for l in reversed(self.lignes) if l.startswith("ERREUR")),
+                              self.lignes[-1] if self.lignes else "arrêt inattendu")
+                raise RuntimeError(f"La voix en direct n'a pas pu démarrer : {erreur}")
+            etape = "Calibrage automatique de la qualité" if any(l.startswith("CALIBRAGE") for l in self.lignes) \
+                else "Chargement du modèle"
+            yield f"⏳ {etape}… {int(time.time() - debut)} s"
+            time.sleep(1)
+        self.arreter()
+        raise RuntimeError("Le modèle a mis trop de temps à charger.")
+
+    def arreter(self) -> str:
+        if not self.proc:
+            return "La voix en direct n'était pas lancée."
+        try:
+            if self.proc.poll() is None:
+                self.proc.stdin.write("stop\n")
+                self.proc.stdin.flush()
+                self.proc.wait(timeout=8)
+        except Exception:
+            pass
+        if self.proc.poll() is None:
+            self.proc.kill()
+        self.proc = None
+        return "🔴 Voix en direct arrêtée."

@@ -1,0 +1,193 @@
+# Sosie : fabrication du logiciel Windows (Sosie.exe en C# + Sosie-Setup.exe), comme Velox.
+# - à chaque envoi sur main : compilation, auto-contrôle, installateur, essai d'installation silencieuse ;
+# - tag « v1.2.3 » : en plus, publication de Sosie-Setup-1.2.3.exe (page Releases du dépôt).
+# Le travail « moteur » essaie pour de vrai installer.bat (mode processeur, sans les modèles) sur un Windows propre,
+# puis démarre l'interface : c'est ce qui aurait attrapé la fenêtre noire qui se fermait toute seule.
+name: Fabrication
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fabrication-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  logiciel:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          $v = (Select-String app\Base.cs -Pattern 'Version = "([\d.]+)"').Matches[0].Groups[1].Value
+          if (-not $v) { throw "Version introuvable dans app\Base.cs" }
+          $csproj = (Select-String app\Sosie.csproj -Pattern '<Version>([\d.]+)</Version>').Matches[0].Groups[1].Value
+          if ($csproj -ne $v) { throw "Version différente : Base.cs $v, Sosie.csproj $csproj" }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$v") { throw "Le tag $env:GITHUB_REF_NAME ne correspond pas à la version $v" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Version $v"
+
+      - name: Fins de ligne Windows des .bat
+        shell: pwsh
+        run: |
+          foreach ($f in 'installer.bat', 'lancer.bat') {
+            $o = [IO.File]::ReadAllBytes($f)
+            for ($i = 0; $i -lt $o.Length; $i++) { if ($o[$i] -eq 10 -and ($i -eq 0 -or $o[$i-1] -ne 13)) { throw "$f : fin de ligne Unix à l'octet $i (git a converti le fichier ?)" } }
+          }
+
+      - name: Programme Windows en un seul fichier
+        shell: pwsh
+        run: |
+          dotnet publish app/Sosie.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publie
+          if ($LASTEXITCODE -ne 0) { throw "Compilation en échec" }
+          "Sosie.exe : {0:N1} Mo" -f ((Get-Item publie\Sosie.exe).Length / 1MB)
+
+      - name: Auto-contrôle (dessin de l'écran, fenêtre)
+        shell: pwsh
+        run: |
+          $p = Start-Process publie\Sosie.exe -ArgumentList '--autocontrole', "$PWD\captures" -Wait -PassThru -RedirectStandardOutput autocontrole.txt
+          Get-Content autocontrole.txt
+          if ($p.ExitCode -ne 0) { throw "Auto-contrôle en échec (code $($p.ExitCode))" }
+
+      - name: Installateur
+        shell: pwsh
+        run: |
+          $mk = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          if (-not (Test-Path $mk)) { choco install nsis -y --no-progress | Out-Null }
+          Push-Location installateur
+          & $mk /V2 "/DVERSION=${{ steps.version.outputs.version }}" sosie.nsi
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code -ne 0) { throw "makensis a échoué" }
+          $f = "Sosie-Setup-${{ steps.version.outputs.version }}.exe"
+          $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToUpper()
+          Set-Content "Sosie-Setup-${{ steps.version.outputs.version }}.sha256" "$h  $f" -Encoding ascii
+          "{0} : {1:N1} Mo, SHA256 {2}" -f $f, ((Get-Item $f).Length / 1MB), $h
+
+      - name: Essai d'installation silencieuse, auto-contrôle installé, désinstallation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $d = Join-Path $env:LOCALAPPDATA 'Programs\Sosie'
+          $p = Start-Process (Resolve-Path "Sosie-Setup-${{ steps.version.outputs.version }}.exe").Path -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installation silencieuse en échec (code $($p.ExitCode))" }
+          foreach ($f in 'Sosie.exe', 'Desinstaller.exe', 'moteur\installer.bat', 'moteur\sosie\app.py', 'moteur\prononciations.json') {
+            if (-not (Test-Path (Join-Path $d $f))) { throw "Absent après l'installation : $f" }
+          }
+          if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Sosie.lnk'))) { throw "Raccourci du bureau absent" }
+          $p = Start-Process (Join-Path $d 'Sosie.exe') -ArgumentList '--autocontrole' -Wait -PassThru -RedirectStandardOutput installe.txt
+          Get-Content installe.txt
+          if ($p.ExitCode -ne 0) { throw "Auto-contrôle du programme installé en échec" }
+          $p = Start-Process (Join-Path $d 'Desinstaller.exe') -ArgumentList '/S', "_?=$d" -Wait -PassThru
+          Start-Sleep 3
+          if (Test-Path (Join-Path $d 'Sosie.exe')) { throw "Sosie.exe est resté après la désinstallation" }
+          if (-not (Test-Path (Join-Path $d 'moteur\installer.bat'))) { throw "Le moteur aurait dû être gardé (désinstallation silencieuse)" }
+          Write-Host "Installation, auto-contrôle et désinstallation corrects."
+
+      - name: Fichiers
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sosie-Setup-${{ steps.version.outputs.version }}
+          path: |
+            Sosie-Setup-*.exe
+            Sosie-Setup-*.sha256
+
+      - name: Captures de l'écran
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: captures
+          path: captures/
+          if-no-files-found: ignore
+
+      - name: Publication (tag)
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $v = '${{ steps.version.outputs.version }}'
+          gh release create "v$v" "Sosie-Setup-$v.exe" "Sosie-Setup-$v.sha256" --title "Sosie $v" --notes "Installe Sosie avec Sosie-Setup-$v.exe : un double-clic, sans droits administrateur."
+
+  moteur:
+    # installer.bat pour de vrai sur un Windows neuf (mode processeur, modèles non téléchargés), puis l'interface
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: installer.bat cpu
+        shell: pwsh
+        env:
+          SOSIE_AUTO: '1'
+          SOSIE_ESSAI: '1'
+        run: |
+          cmd /d /c "installer.bat cpu > installation.log 2>&1"
+          $code = $LASTEXITCODE
+          Get-Content installation.log -Tail 80 -Encoding utf8
+          if ($code -ne 0) { throw "installer.bat a échoué (code $code)" }
+          if (-not (Test-Path env\Scripts\python.exe)) { throw "Environnement absent" }
+          if (-not (Test-Path installation_ok.txt)) { throw "installation_ok.txt absent" }
+          if ((Get-Content mode.txt).Trim() -ne 'cpu') { throw "mode.txt inattendu" }
+
+      - name: Deuxième passage (tout doit être sauté, rapide)
+        shell: pwsh
+        env:
+          SOSIE_AUTO: '1'
+          SOSIE_ESSAI: '1'
+        run: |
+          $t = [Diagnostics.Stopwatch]::StartNew()
+          cmd /d /c "installer.bat cpu > installation2.log 2>&1"
+          $code = $LASTEXITCODE
+          Get-Content installation2.log -Encoding utf8
+          if ($code -ne 0) { throw "Deuxième passage en échec (code $code)" }
+          "Durée : {0:N0} s" -f $t.Elapsed.TotalSeconds
+
+      - name: Démarrage de l'interface (comme Sosie.exe)
+        shell: pwsh
+        run: |
+          $env:SOSIE_PORT = '7899'
+          $env:HF_HOME = "$PWD\modeles\hf"; $env:TORCH_HOME = "$PWD\modeles\torch"
+          New-Item -ItemType Directory -Force temp\gradio | Out-Null
+          $env:TEMP = "$PWD\temp"; $env:TMP = "$PWD\temp"; $env:GRADIO_TEMP_DIR = "$PWD\temp\gradio"
+          $env:PYTHONIOENCODING = 'utf-8'; $env:NO_PROXY = '127.0.0.1,localhost'
+          $p = Start-Process env\Scripts\python.exe -ArgumentList '-m', 'sosie.app' -PassThru -RedirectStandardOutput app.log -RedirectStandardError app_err.log -NoNewWindow
+          $ok = $false
+          for ($i = 0; $i -lt 120 -and -not $ok; $i++) {
+            Start-Sleep 2
+            if ($p.HasExited) { break }
+            try { $r = Invoke-WebRequest http://127.0.0.1:7899/ -UseBasicParsing -TimeoutSec 3; $ok = $r.StatusCode -eq 200 } catch { }
+          }
+          Get-Content app.log, app_err.log -Tail 40 -ErrorAction SilentlyContinue
+          if (-not $p.HasExited) { Stop-Process $p -Force }
+          if (-not $ok) { throw "L'interface n'a pas répondu" }
+          Write-Host "Interface de Sosie : réponse 200"
+
+      - name: Journaux
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: journaux-moteur
+          path: |
+            installation*.log
+            app*.log
+            journaux/
+          if-no-files-found: ignore

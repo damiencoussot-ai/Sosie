@@ -1,0 +1,56 @@
+# Sosie : version de test
+
+Donne-lui une voix une fois. Ensuite, elle dit tout ce que tu écris, change la voix de n'importe quelle vidéo, et joue le tout dans Discord, OBS ou en jeu.
+
+## Installation (une seule fois)
+
+1. Mets à jour le pilote de ta carte graphique :
+   - **NVIDIA** : le dernier pilote Game Ready ou Studio.
+   - **AMD** : le pilote **26.2.2 ou plus récent** (Radeon RX 7000 / RX 9000 récentes).
+2. Double-clique sur **`Sosie-Setup.exe`** : quelques secondes, sans droits administrateur. Sosie s'installe dans ton dossier utilisateur, avec un raccourci sur le bureau.
+3. Lance **Sosie** depuis le raccourci. Au premier lancement, il prépare tout seul son moteur de voix, avec une barre de progression : **20 à 45 minutes et environ 18 Go, une seule fois**. Il détecte ta carte (NVIDIA, AMD ou aucune) ; si elle ne répond pas, il passe en mode processeur (ça marche, mais plus lentement, et sans la voix en direct). Si c'est coupé, relance Sosie : il reprend là où il s'était arrêté.
+4. Pour la soundboard et la voix en direct, installe **VB-Cable** (gratuit, vb-audio.com/Cable).
+
+Ensuite, Sosie s'ouvre en quelques secondes, dans sa propre fenêtre : pas de fenêtre noire ni de navigateur. Pour garder la soundboard et la voix en direct pendant que tu joues, **réduis** la fenêtre au lieu de la fermer.
+
+En cas de souci : le bouton **« Réparer l'installation »** en haut de la fenêtre revérifie tout et ne retélécharge que ce qui manque, et **« Journal »** ouvre les fichiers à m'envoyer (installation.log, moteur.log).
+
+Pour les curieux : le moteur se trouve dans `%LOCALAPPDATA%\Programs\Sosie\moteur`, et `installer.bat` / `lancer.bat` y marchent encore à la main.
+
+## Les 4 onglets
+
+1. **Ajouter une voix** : dépose des vidéos ou des audios (une partie de Call of Duty, des vocaux Discord…), ou enregistre directement le son du PC ou un micro. Clique sur Analyser : Sosie isole la voix, écarte les cris et le bruit, puis sépare les personnes. Écoute les aperçus, coche ton ami, confirme son accord, et c'est terminé. Tu peux compléter une voix plus tard avec d'autres fichiers.
+2. **Faire parler** : écris n'importe quoi. Sosie génère plusieurs prises, les réécoute, élimine celles qui sont ratées et garde la meilleure. Les textes longs sont découpés en phrases puis réassemblés. Tu peux aussi écrire une phrase par ligne pour en générer plusieurs d'un coup.
+3. **Changer une voix** : donne une vidéo ou un audio de n'importe qui, et Sosie y met la voix choisie (un homme, une femme, peu importe). Le timing et le fond sonore sont conservés. Si c'est une vidéo, tu récupères la vidéo modifiée.
+   **Parler en direct** (onglet 2) : écris une phrase, elle part dans le micro virtuel dès qu'elle est prête, phrase par phrase pour les textes longs.
+4. **Micro, Discord et jeux** :
+   - **Détection automatique** de ton micro, de ton casque et de VB-Cable, un bouton « Tester mon micro », et un guide pour régler Discord et Call of Duty.
+   - **Parle en direct avec sa voix** : tu parles normalement, tes potes entendent la voix de ton ami ou de ton amie, sans effet robot. **30 secondes à 1 minute de sa voix suffisent, sans aucun entraînement** (moteur Seed-VC, installé tout seul). Au premier lancement, Sosie mesure ta carte graphique et choisit la meilleure qualité possible sans coupures (environ 0,6 à 1 s de délai). Il faut une carte graphique NVIDIA ou AMD.
+   - **Soundboard** : raccourcis clavier qui marchent même en jeu, ton vrai micro mélangé aux sons, arrêt d'urgence (ctrl+alt+0 par défaut), import de tes propres sons, et une télécommande sur ton téléphone (QR code).
+
+## Ta voix et tes potes
+
+- Au lancement, Sosie active **les sons** tout seul. **Ta voix** ne passe par Sosie que si tu cliques une fois sur « 🎤 Faire passer ma voix » (onglet 🎮 En jeu). Le voyant suit le son réel : ⚪ ton micro ne passe pas · 🔴 ta voix est vraiment transmise · 🟠 autorisée mais rien ne passe (micro coupé, son en jeu arrêté).
+- Si le son s'arrête (casque débranché…), Sosie tente une relance automatique, sinon clique sur « 🔄 Relancer le son ».
+- Créer et écouter une phrase chez toi est toujours permis. Pour **diffuser** (Discord, stream), la personne doit avoir autorisé cet usage.
+- Le filigrane invisible aide à prouver qu'un son vient de Sosie, mais la compression (MP3, vidéos) peut l'affaiblir : ce n'est pas une preuve absolue.
+
+## Bon à savoir
+
+- Au tout premier lancement, l'antivirus peut analyser les modèles (plusieurs Go) : Sosie peut mettre une minute de plus à démarrer.
+- Une très longue vidéo est plus fiable découpée en morceaux de 10 à 20 minutes.
+
+## Si quelque chose ne marche pas
+
+Onglet **Diagnostic** → « Préparer le rapport de diagnostic » → bouton copier → colle-le sur Discord. Le détail des erreurs est aussi dans `journaux/sosie.log`, et `journaux/generations.jsonl` garde la trace de chaque son créé (voix, texte, date, usage).
+
+## Le meilleur réalisme
+
+- **10 minutes ou plus** de la voix, avec des tons variés. Le bot Discord **Craig** enregistre chaque personne sur une piste séparée : c'est la source idéale.
+- Ensuite, onglet 1 → « Réalisme maximal » : prépare le dossier, entraîne un modèle dans **Applio**, puis renseigne-le dans `config.json` (voir `config.exemple.json`).
+
+## Ce qui n'est pas encore vérifié
+
+- Toute la logique a été testée avec de faux modèles (analyse, isolation, regroupement des voix, références, assemblage, changement de voix d'une vidéo, soundboard, télécommande). **Les vrais modèles n'ont encore tourné sur aucune carte graphique** : c'est le but de ce test.
+- La soundboard (VB-Cable, raccourcis) et l'enregistrement du son du PC n'ont pas pu être testés ici, faute de carte son.
+- Si un jeu est lancé en administrateur, les raccourcis n'y marcheront que si Sosie est lancé lui aussi en administrateur.

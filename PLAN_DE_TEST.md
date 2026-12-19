@@ -1,0 +1,34 @@
+# Plan de test Sosie 1.0 (logiciel Windows) — sur un vrai PC Windows 11
+
+Note chaque étape : ✅ marche, ❌ ne marche pas (+ capture), ⏱ temps mesuré.
+En cas de problème : onglet ❔ Aide → « Préparer le rapport » → copie-le avec ta réponse.
+
+## A. Installation (PC « propre » si possible)
+1. Double-clic sur Sosie-Setup.exe, puis lance Sosie. ⏱ durée de la préparation : ___  Carte détectée (en haut de la fenêtre) : ___
+2. La barre de progression et les 7 étapes avancent-elles ? « Voir les détails » montre-t-il ce qui se passe ? ___
+3. Ferme et relance Sosie : il s'ouvre directement, en quelques secondes ? ___
+4. Coupe internet pendant l'étape 3 : message clair et bouton Réessayer qui reprend ? ___
+
+## B. Lancement et audio
+5. L'interface s'affiche dans la fenêtre de Sosie, sans navigateur ? Les 3 appareils détectés sont-ils les bons ? ___
+6. « Son de test » : bip dans le casque ? Barre de CABLE Output qui bouge dans Discord ? ___
+7. Voyant : ⚪ au départ ; 🔴 après « Faire passer ma voix » en parlant ; 🟠 si tu débranches le micro ? ___
+8. Débranche le casque pendant un son : relance auto ou bouton « Relancer le son » qui répare ? ___
+
+## C. Voix (avec l'accord du pote)
+9. Analyse d'une vraie partie de Call of Duty (5-10 min) : ⏱ ___  Les voix sont-elles bien séparées ? ___
+10. Faire parler : ⏱ par phrase ___  Ressemblance (1 à 10) : ___  Bons mots prononcés ? ___
+11. Dire en jeu maintenant : tes potes entendent-ils la phrase sur Discord ? Et dans le chat vocal du jeu ? ___
+12. « Couper les sons » pendant un texte long : tout s'arrête, rien ne repart ? ___
+13. Changer une voix sur une vidéo : synchro avec l'image ? fond sonore gardé ? ___
+
+## D. Voix en direct (30 s à 1 min de sa voix, carte NVIDIA ou AMD)
+14. Délai entendu par tes potes (secondes) : ___  Coupures sur 30 min : ___
+15. Gestionnaire des tâches : % carte graphique ___  mémoire carte ___  processeur ___
+16. Ta vraie voix passe-t-elle en même temps (double voix, écho) ? ___
+
+## E. Récupération
+17. Ferme Sosie pendant la voix en direct : le micro est-il libéré tout de suite ? Relance : tout redémarre ? ___
+
+## F. Test débutant
+18. Donne Sosie à quelqu'un qui ne l'a jamais vu, sans l'aider : où bloque-t-il ? ___

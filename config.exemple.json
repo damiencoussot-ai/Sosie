@@ -1,0 +1,13 @@
+{
+  "whisper": "small",
+  "applio_dossier": "C:\\Applio",
+  "rvc": {
+    "NomDuProfil": {
+      "pth": "C:\\Applio\\logs\\NomDuProfil\\NomDuProfil.pth",
+      "index": "C:\\Applio\\logs\\NomDuProfil\\NomDuProfil.index",
+      "pitch": 0,
+      "index_rate": 0.5,
+      "protect": 0.33
+    }
+  }
+}

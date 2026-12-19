@@ -1,0 +1,331 @@
+// Sosie - fenêtre principale : écran de préparation (installation, démarrage), puis l'interface de Sosie
+// affichée dans la fenêtre (WebView2, le moteur d'Edge intégré à Windows) : pas de navigateur, pas de fenêtre noire.
+using System.Diagnostics;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace Sosie
+{
+    internal sealed class FenetreSosie : Form
+    {
+        private readonly EcranPreparation ecran;
+        private readonly Panel barre;
+        private readonly Label nomBarre, etatBarre;
+        private readonly BoutonNeon boutonRecharger, boutonJournal, boutonReparer;
+        private WebView2 web;
+        private readonly Moteur moteur = new Moteur();
+        private readonly EventWaitHandle reveil;
+        private CancellationTokenSource annulation = new CancellationTokenSource();
+        private bool enCours, fermetureConfirmee, reparer;
+
+        public FenetreSosie(EventWaitHandle reveil)
+        {
+            this.reveil = reveil;
+            Text = "Sosie";
+            Icon = Habillage.Icone;
+            BackColor = Habillage.Fond;
+            ForeColor = Habillage.Texte;
+            AutoScaleDimensions = new SizeF(96f, 96f);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            StartPosition = FormStartPosition.CenterScreen;
+            MinimumSize = new Size(900, 640);
+            Size = new Size(1280, 860);
+            KeyPreview = true;
+
+            ecran = new EcranPreparation { Dock = DockStyle.Fill };
+            ecran.Principal += async (s, e) => await Demarrer();
+            ecran.BoutonJournal.Click += (s, e) => OuvrirJournal();
+
+            // bandeau du haut, visible avec l'interface : nom, état du moteur, raccourcis utiles
+            barre = new Panel { Dock = DockStyle.Top, Height = 42, BackColor = Habillage.FondHaut, Visible = false };
+            barre.Paint += (s, e) =>
+            {
+                using var b = Habillage.Neon(new RectangleF(0, barre.Height - 2, barre.Width, 2));
+                e.Graphics.FillRectangle(b, 0, barre.Height - 2, barre.Width, 2);
+            };
+            nomBarre = new Label
+            {
+                Text = "SOSIE",
+                Font = Habillage.Police(12f, FontStyle.Bold, "Segoe UI Black"),
+                ForeColor = Habillage.Cyan,
+                AutoSize = true,
+                Location = new Point(14, 9),
+                BackColor = Color.Transparent,
+            };
+            etatBarre = new Label
+            {
+                Text = "",
+                Font = Habillage.Police(9f),
+                ForeColor = Habillage.TexteDoux,
+                AutoSize = true,
+                Location = new Point(96, 13),
+                BackColor = Color.Transparent,
+            };
+            boutonRecharger = PetitBouton("Recharger");
+            boutonJournal = PetitBouton("Journal");
+            boutonReparer = PetitBouton("Réparer l'installation");
+            boutonRecharger.Click += (s, e) => { try { web?.CoreWebView2?.Reload(); } catch (Exception ex) { Journal.Erreur(ex); } };
+            boutonJournal.Click += (s, e) => OuvrirJournal();
+            boutonReparer.Click += async (s, e) =>
+            {
+                if (MessageBox.Show(this, "Sosie va revérifier et réparer son installation. Seul ce qui manque sera retéléchargé.\n\nContinuer ?",
+                        "Réparer l'installation", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                reparer = true;
+                await Demarrer();
+            };
+            barre.Controls.AddRange(new Control[] { nomBarre, etatBarre, boutonReparer, boutonJournal, boutonRecharger });
+            barre.Resize += (s, e) => PlacerBarre();
+
+            Controls.Add(ecran);
+            Controls.Add(barre);
+
+            moteur.Arrete += texte => BeginInvokeSur(() => MoteurArrete(texte));
+
+            // une deuxième ouverture de Sosie ramène cette fenêtre au premier plan
+            ThreadPool.RegisterWaitForSingleObject(reveil, (o, t) => BeginInvokeSur(Ramener), null, Timeout.Infinite, false);
+        }
+
+        private BoutonNeon PetitBouton(string texte)
+        {
+            var b = new BoutonNeon(texte, false) { Font = Habillage.Police(8.5f, FontStyle.Bold) };
+            b.Size = new Size(TextRenderer.MeasureText(texte, b.Font).Width + 30, 28);
+            return b;
+        }
+
+        private void PlacerBarre()
+        {
+            int x = barre.ClientSize.Width - 10;
+            foreach (var b in new[] { boutonRecharger, boutonJournal, boutonReparer })
+            {
+                x -= b.Width;
+                b.Location = new Point(x, (barre.ClientSize.Height - 2 - b.Height) / 2);
+                x -= 8;
+            }
+            etatBarre.Left = nomBarre.Right + 12;
+            etatBarre.Top = (barre.ClientSize.Height - 2 - etatBarre.Height) / 2;
+            nomBarre.Top = (barre.ClientSize.Height - 2 - nomBarre.Height) / 2;
+        }
+
+        private void BeginInvokeSur(Action a)
+        {
+            try { if (IsHandleCreated && !IsDisposed) BeginInvoke(a); } catch (Exception e) { Journal.Erreur(e); }
+        }
+
+        private void Ramener()
+        {
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Show();
+            Activate();
+            BringToFront();
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Habillage.BarreDeTitreSombre(Handle);
+        }
+
+        protected override async void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            PlacerBarre();
+            await Demarrer();
+        }
+
+        // ------------------------------------------------------------------ démarrage
+        private async Task Demarrer()
+        {
+            if (enCours) return;
+            enCours = true;
+            try
+            {
+                annulation.Cancel();
+                annulation.Dispose();
+                annulation = new CancellationTokenSource();
+                var jeton = annulation.Token;
+                moteur.Arreter();
+                MontrerEcran();
+                ecran.Details.Clear();
+
+                if (!File.Exists(Chemins.Installateur))
+                {
+                    ecran.Erreur("Fichiers de Sosie incomplets",
+                        "Le dossier « moteur » est introuvable à côté de Sosie.exe. Réinstalle Sosie avec Sosie-Setup.exe.",
+                        "Réessayer");
+                    return;
+                }
+
+                if (reparer || Moteur.InstallationNecessaire())
+                {
+                    reparer = false;
+                    ecran.CommencerInstallation();
+                    int code = await moteur.Installer(l => BeginInvokeSur(() => ecran.Ligne(l)));
+                    if (fermetureConfirmee) return;
+                    if (code != 0 || !File.Exists(Chemins.Python))
+                    {
+                        ecran.Erreur("L'installation n'a pas abouti",
+                            "Le plus souvent : connexion internet coupée ou disque plein. Clique sur Réessayer : "
+                            + "Sosie reprend là où il s'était arrêté, sans tout retélécharger.\n\n"
+                            + "Si ça recommence, clique sur « Ouvrir le journal » et envoie le fichier installation.log.");
+                        return;
+                    }
+                    ecran.FinInstallation();
+                    if (!File.Exists(Chemins.RepereOk))
+                        ecran.AjouterDetail("[ATTENTION] Certains modèles manquent : Sosie les téléchargera au premier usage, "
+                                            + "ou au prochain démarrage.");
+                }
+
+                ecran.Afficher("Démarrage de Sosie", "Chargement du moteur de voix…", -1);
+                string adresse = await moteur.Demarrer(l => BeginInvokeSur(() => ecran.AjouterDetail(l)), jeton);
+                if (fermetureConfirmee) return;
+                await AfficherInterface(adresse);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                Journal.Erreur(ex);
+                if (fermetureConfirmee || IsDisposed) return;
+                moteur.Arreter();
+                ecran.Erreur("Sosie n'a pas pu démarrer", ex.Message, "Réessayer");
+            }
+            finally { enCours = false; }
+        }
+
+        private void MontrerEcran()
+        {
+            barre.Visible = false;
+            if (web != null) web.Visible = false;
+            ecran.Visible = true;
+            ecran.BringToFront();
+        }
+
+        private async Task AfficherInterface(string adresse)
+        {
+            if (web == null)
+            {
+                string version;
+                try { version = CoreWebView2Environment.GetAvailableBrowserVersionString(); }
+                catch (WebView2RuntimeNotFoundException) { version = null; }
+                if (string.IsNullOrEmpty(version))
+                {
+                    // Windows sans WebView2 (très rare) : on ouvre la page dans le navigateur à la place
+                    OuvrirDehors(adresse);
+                    ecran.Erreur("Sosie est ouvert dans ton navigateur",
+                        "Le composant d'affichage de Windows (WebView2) est absent. Sosie fonctionne quand même : "
+                        + "garde cette fenêtre ouverte pendant que tu l'utilises.\n\nPour l'avoir dans la fenêtre : "
+                        + "installe « Microsoft Edge WebView2 Runtime » depuis le site de Microsoft, puis relance Sosie.",
+                        "Rouvrir la page");
+                    return;
+                }
+                web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Habillage.Fond, Visible = false };
+                Controls.Add(web);
+                var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Chemins.Donnees, "webview"));
+                await web.EnsureCoreWebView2Async(env);
+                var c = web.CoreWebView2;
+                c.Settings.AreDevToolsEnabled = false;
+                c.Settings.IsStatusBarEnabled = false;
+                c.Settings.AreBrowserAcceleratorKeysEnabled = true;
+                c.Settings.IsGeneralAutofillEnabled = false;
+                c.Settings.IsPasswordAutosaveEnabled = false;
+                c.PermissionRequested += (s, e) =>
+                {
+                    // micro, notifications, presse-papiers : seulement pour la page de Sosie
+                    if (moteur.Adresse != null && e.Uri.StartsWith(moteur.Adresse.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+                        e.State = CoreWebView2PermissionState.Allow;
+                    else e.State = CoreWebView2PermissionState.Deny;
+                };
+                c.NewWindowRequested += (s, e) => { e.Handled = true; OuvrirDehors(e.Uri); };
+                c.NavigationStarting += (s, e) =>
+                {
+                    if (moteur.Adresse == null) return;
+                    if (e.Uri.StartsWith(moteur.Adresse.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)) return;
+                    if (e.Uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase) ||
+                        e.Uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return;
+                    e.Cancel = true;
+                    OuvrirDehors(e.Uri);
+                };
+                c.ProcessFailed += (s, e) =>
+                {
+                    Journal.Ecrire("Affichage : processus " + e.ProcessFailedKind + " arrêté");
+                    if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) return;
+                    BeginInvokeSur(() => { try { web.CoreWebView2?.Reload(); } catch { } });
+                };
+            }
+            web.Source = new Uri(adresse);
+            string mode = Chemins.LireCourt(Chemins.Mode).ToLowerInvariant();
+            etatBarre.Text = "● Moteur en marche · " + (mode switch
+            {
+                "nvidia" => "carte NVIDIA",
+                "amd" => "carte AMD",
+                "cpu" => "mode processeur",
+                _ => "prêt",
+            });
+            etatBarre.ForeColor = Habillage.Vert;
+            ecran.Visible = false;
+            barre.Visible = true;
+            web.Visible = true;
+            web.BringToFront();
+            barre.SendToBack();   // ordre de docking : la barre en haut, la page dessous
+            PlacerBarre();
+            web.Focus();
+        }
+
+        private void MoteurArrete(string dernieresLignes)
+        {
+            if (fermetureConfirmee || IsDisposed) return;
+            MontrerEcran();
+            ecran.Erreur("Le moteur de voix s'est arrêté",
+                "Clique sur Relancer. Si ça recommence, ouvre le journal (moteur.log) et envoie-le.\n\n" + dernieresLignes,
+                "Relancer");
+        }
+
+        // ------------------------------------------------------------------ outils
+        private static void OuvrirDehors(string adresse)
+        {
+            try
+            {
+                if (Uri.TryCreate(adresse, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps))
+                    Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true });
+            }
+            catch (Exception e) { Journal.Erreur(e); }
+        }
+
+        private void OuvrirJournal()
+        {
+            try
+            {
+                Directory.CreateDirectory(Chemins.Journaux);
+                Process.Start(new ProcessStartInfo("explorer.exe", "\"" + Chemins.Journaux + "\"") { UseShellExecute = true });
+            }
+            catch (Exception e) { Journal.Erreur(e); }
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.F5 && web != null && web.Visible) { try { web.CoreWebView2?.Reload(); } catch { } e.Handled = true; }
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (!fermetureConfirmee && e.CloseReason == CloseReason.UserClosing)
+            {
+                string question = enCours && ecran.Visible
+                    ? "L'installation est en cours. Si tu fermes, elle reprendra au prochain lancement de Sosie.\n\nFermer quand même ?"
+                    : moteur.EnMarche
+                        ? "Fermer Sosie ? La soundboard et la voix en direct s'arrêteront aussi.\n\nPour les garder pendant que tu joues, réduis la fenêtre au lieu de la fermer."
+                        : null;
+                if (question != null &&
+                    MessageBox.Show(this, question, "Fermer Sosie", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+            }
+            fermetureConfirmee = true;
+            try { annulation.Cancel(); } catch { }
+            moteur.Arreter();
+            base.OnFormClosing(e);
+        }
+    }
+}

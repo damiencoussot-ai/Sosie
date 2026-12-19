@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Sosie : le logiciel Windows (fenêtre, installation automatique, démarrage du moteur de voix).
+       Le moteur de voix (IA) reste en Python dans le dossier « moteur » : Sosie.exe l'installe et le pilote,
+       sans fenêtre noire ni navigateur. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Sosie</AssemblyName>
+    <RootNamespace>Sosie</RootNamespace>
+    <ApplicationIcon>Ressources\Sosie.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>1.0.0</Version>
+    <Product>Sosie</Product>
+    <Company>Damien Coussot</Company>
+    <Copyright>Damien Coussot</Copyright>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <SatelliteResourceLanguages>fr</SatelliteResourceLanguages>
+    <!-- pas de rognage : WinForms et WebView2 ne le supportent pas -->
+    <PublishTrimmed>false</PublishTrimmed>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Ressources\Sosie.ico" LogicalName="Sosie.ico" />
+    <EmbeddedResource Include="Ressources\sosie-256.png" LogicalName="sosie-256.png" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+  </ItemGroup>
+</Project>

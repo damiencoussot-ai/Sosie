@@ -1,0 +1,5 @@
+# les .bat doivent garder leurs fins de ligne Windows (CRLF), sinon cmd.exe se trompe dans les étiquettes
+*.bat text eol=crlf
+*.nsi text eol=crlf
+*.ico binary
+*.png binary
