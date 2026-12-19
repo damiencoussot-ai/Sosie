@@ -97,6 +97,7 @@ jobs:
           Start-Sleep 8
           if ($s.HasExited) { throw "Sosie.exe s'est fermé tout seul au démarrage (code $($s.ExitCode))" }
           $p = Start-Process (Resolve-Path "Sosie-Setup-${{ steps.version.outputs.version }}.exe").Path -ArgumentList '/S' -Wait -PassThru
+          Get-Content (Join-Path $env:TEMP 'sosie-installation.log') -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { throw "Mise à jour avec Sosie ouvert en échec (code $($p.ExitCode))" }
           if (-not $s.HasExited) {
             # diagnostic : ce que voit la détection de l'installateur

@@ -51,26 +51,24 @@ VIAddVersionKey /LANG=1036 "LegalCopyright" "${EDITEUR}"
 
 ;------------------------------------------------------------------------------------------------
 ; Sosie ouvert pendant une mise à jour ou une désinstallation : on prévient, puis on ferme seulement
-; le Sosie de ce dossier (pas un autre programme du même nom) et son moteur, et on attend qu'ils soient
-; vraiment arrêtés (fichiers libérés) avant de continuer. Le dossier passe par une variable
-; d'environnement : aucun souci avec une apostrophe dans le nom d'utilisateur.
-!define PS_SOSIE "$$d = $$env:SOSIE_DIR; $$p = @(Get-Process Sosie, python, pythonw -ErrorAction SilentlyContinue | Where-Object { $$_.Path -and $$_.Path.StartsWith($$d + '\', [StringComparison]::OrdinalIgnoreCase) })"
+; le Sosie de ce dossier et son moteur, et on attend qu'ils soient vraiment arrêtés (fichiers libérés).
+; Le travail est fait par fermer_sosie.ps1 (intégré à l'installateur) : pas de commande fragile en une ligne.
 !macro FERMER_SOSIE un
 Function ${un}FermerSosie
-  System::Call 'kernel32::SetEnvironmentVariable(t "SOSIE_DIR", t "$INSTDIR")i'
-  ; l'installateur est un programme 32 bits : son PowerShell par défaut aussi, et un programme 32 bits
-  ; ne voit pas le chemin de Sosie.exe (64 bits). Sysnative donne le vrai PowerShell 64 bits.
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\fermer_sosie.ps1" "fermer_sosie.ps1"
+  ; l'installateur est 32 bits : Sysnative donne le PowerShell 64 bits (le script marche avec les deux)
   StrCpy $R9 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
   ${IfNot} ${FileExists} "$R9"
     StrCpy $R9 "powershell.exe"
   ${EndIf}
-  nsExec::Exec '"$R9" -NoProfile -ExecutionPolicy Bypass -Command "${PS_SOSIE}; if ($$p.Count) { exit 0 } else { exit 1 }"'
+  nsExec::Exec '"$R9" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\fermer_sosie.ps1" -Dossier "$INSTDIR"'
   Pop $0
   ${If} $0 == 0
     MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "Sosie est ouvert : il va être fermé, avec la soundboard et la voix en direct.$\r$\n$\r$\nOK pour continuer, Annuler pour arrêter." /SD IDOK IDOK fermer
     Abort
     fermer:
-    nsExec::Exec '"$R9" -NoProfile -ExecutionPolicy Bypass -Command "${PS_SOSIE}; $$p | Stop-Process -Force -ErrorAction SilentlyContinue; $$fin = (Get-Date).AddSeconds(20); do { Start-Sleep -Milliseconds 300; ${PS_SOSIE} } while ($$p.Count -and (Get-Date) -lt $$fin); if ($$p.Count) { exit 1 } else { exit 0 }"'
+    nsExec::Exec '"$R9" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\fermer_sosie.ps1" -Dossier "$INSTDIR" -Fermer'
     Pop $0
     ${If} $0 != 0
       MessageBox MB_OK|MB_ICONSTOP "Sosie n'a pas pu être fermé. Ferme-le toi-même, puis relance l'installation." /SD IDOK
