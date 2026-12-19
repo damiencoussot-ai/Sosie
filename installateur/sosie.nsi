@@ -49,11 +49,35 @@ VIAddVersionKey /LANG=1036 "LegalCopyright" "${EDITEUR}"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "French"
 
-Function .onInit
-  ; Sosie ouvert pendant une mise à jour : on le ferme (le moteur s'arrête avec lui)
-  nsExec::Exec '"$SYSDIR\taskkill.exe" /f /im Sosie.exe'
+;------------------------------------------------------------------------------------------------
+; Sosie ouvert pendant une mise à jour ou une désinstallation : on prévient, puis on ferme seulement
+; le Sosie de ce dossier (pas un autre programme du même nom) et son moteur, et on attend qu'ils soient
+; vraiment arrêtés (fichiers libérés) avant de continuer. Le dossier passe par une variable
+; d'environnement : aucun souci avec une apostrophe dans le nom d'utilisateur.
+!define PS_SOSIE "$$d = $$env:SOSIE_DIR; $$p = @(Get-Process Sosie, python, pythonw -ErrorAction SilentlyContinue | Where-Object { $$_.Path -and $$_.Path.StartsWith($$d + '\', [StringComparison]::OrdinalIgnoreCase) })"
+!macro FERMER_SOSIE un
+Function ${un}FermerSosie
+  System::Call 'kernel32::SetEnvironmentVariable(t "SOSIE_DIR", t "$INSTDIR")i'
+  nsExec::Exec 'powershell -NoProfile -ExecutionPolicy Bypass -Command "${PS_SOSIE}; if ($$p.Count) { exit 0 } else { exit 1 }"'
   Pop $0
-  Sleep 800
+  ${If} $0 == 0
+    MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "Sosie est ouvert : il va être fermé, avec la soundboard et la voix en direct.$\r$\n$\r$\nOK pour continuer, Annuler pour arrêter." /SD IDOK IDOK fermer
+    Abort
+    fermer:
+    nsExec::Exec 'powershell -NoProfile -ExecutionPolicy Bypass -Command "${PS_SOSIE}; $$p | Stop-Process -Force -ErrorAction SilentlyContinue; $$fin = (Get-Date).AddSeconds(20); do { Start-Sleep -Milliseconds 300; ${PS_SOSIE} } while ($$p.Count -and (Get-Date) -lt $$fin); if ($$p.Count) { exit 1 } else { exit 0 }"'
+    Pop $0
+    ${If} $0 != 0
+      MessageBox MB_OK|MB_ICONSTOP "Sosie n'a pas pu être fermé. Ferme-le toi-même, puis relance l'installation." /SD IDOK
+      Abort
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+!macroend
+!insertmacro FERMER_SOSIE ""
+!insertmacro FERMER_SOSIE "un."
+
+Function .onInit
+  Call FermerSosie
 FunctionEnd
 
 Section "Sosie" SEC_SOSIE
@@ -70,6 +94,7 @@ Section "Sosie" SEC_SOSIE
   File "..\isoler.py"
   File "..\temps_reel_seedvc.py"
   File "..\temps_reel_applio.py"
+  File "..\telecharger_seedvc.ps1"
   File "..\requirements.txt"
   File "..\contraintes.txt"
   File "..\contraintes_isolation.txt"
@@ -109,9 +134,7 @@ Section "Sosie" SEC_SOSIE
 SectionEnd
 
 Function un.onInit
-  nsExec::Exec '"$SYSDIR\taskkill.exe" /f /im Sosie.exe'
-  Pop $0
-  Sleep 800
+  Call un.FermerSosie
 FunctionEnd
 
 Section "Uninstall"

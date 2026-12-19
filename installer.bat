@@ -73,10 +73,12 @@ call :PAUSE & exit /b 1
 :MODE_AUTO
 set "GPU=aucune"
 for /f "usebackq delims=" %%G in (`powershell -NoProfile -Command "(Get-CimInstance Win32_VideoController).Name -join ' / '"`) do set "GPU=%%G"
+rem un « & » dans un nom de carte casserait les lignes suivantes : on le remplace
+set "GPU=%GPU:&=et%"
 echo       Cartes graphiques : %GPU%
 set MODE=cpu
-echo %GPU% | findstr /i "Radeon" >nul && set MODE=amd
-echo %GPU% | findstr /i "NVIDIA" >nul && set MODE=nvidia
+echo "%GPU%" | findstr /i "Radeon" >nul && set MODE=amd
+echo "%GPU%" | findstr /i "NVIDIA" >nul && set MODE=nvidia
 :MODE_CHOISI
 echo       Mode : %MODE%
 
@@ -204,6 +206,8 @@ rem ================= [5/7] Voix en direct (Seed-VC) =================
 echo.
 echo [5/7] Moteur de voix en direct : Seed-VC, sans entraînement...
 set "SEEDVC_VERSION=51383efd921027683c89e5348211d93ff12ac2a8"
+rem empreinte du contenu de cette version : chaque fichier et son chemin, voir telecharger_seedvc.ps1
+set "SEEDVC_EMPREINTE=52de38bac1677726114e82cdc17ac0d118f2ebbc42047bdbb6486cb3a9c07ad5"
 if /i "%MODE%"=="cpu" (
   echo       Ignoré : la voix en direct a besoin d'une carte graphique NVIDIA ou AMD.
   goto MODELES
@@ -212,7 +216,8 @@ if exist seedvc\version.txt (
   findstr /x /c:"%SEEDVC_VERSION%" seedvc\version.txt >nul && (echo       Déjà installé, étape sautée. & goto MODELES)
 )
 if exist seedvc rmdir /s /q seedvc
-powershell -NoProfile -Command "$ProgressPreference='SilentlyContinue'; Invoke-WebRequest -UseBasicParsing 'https://github.com/Plachtaa/seed-vc/archive/%SEEDVC_VERSION%.zip' -OutFile '%TEMP%\seedvc.zip'; Expand-Archive -Force '%TEMP%\seedvc.zip' '%TEMP%\seedvc_x'; Move-Item '%TEMP%\seedvc_x\seed-vc-%SEEDVC_VERSION%' 'seedvc'; Remove-Item -Recurse -Force '%TEMP%\seedvc_x','%TEMP%\seedvc.zip'"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0telecharger_seedvc.ps1" -Version "%SEEDVC_VERSION%" -Empreinte "%SEEDVC_EMPREINTE%" -Temp "%TEMP%" -Destination "%~dp0seedvc"
+if errorlevel 1 if exist seedvc rmdir /s /q seedvc
 if not exist seedvc\real-time-gui.py (
   echo [ATTENTION] Seed-VC n'a pas pu être téléchargé. La voix en direct sera indisponible :
   echo             relance installer.bat plus tard.

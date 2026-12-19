@@ -92,6 +92,17 @@ jobs:
           $p = Start-Process (Join-Path $d 'Sosie.exe') -ArgumentList '--autocontrole' -Wait -PassThru -RedirectStandardOutput installe.txt
           Get-Content installe.txt
           if ($p.ExitCode -ne 0) { throw "Auto-contrôle du programme installé en échec" }
+          # mise à jour pendant que Sosie tourne : l'installateur doit le fermer lui-même, puis réussir
+          $s = Start-Process (Join-Path $d 'Sosie.exe') -PassThru
+          Start-Sleep 8
+          if ($s.HasExited) { throw "Sosie.exe s'est fermé tout seul au démarrage (code $($s.ExitCode))" }
+          $p = Start-Process (Resolve-Path "Sosie-Setup-${{ steps.version.outputs.version }}.exe").Path -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Mise à jour avec Sosie ouvert en échec (code $($p.ExitCode))" }
+          if (-not $s.HasExited) { throw "Sosie.exe n'a pas été fermé par l'installateur" }
+          Start-Sleep 2
+          $restes = @(Get-Process cmd, python -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) })
+          if ($restes.Count) { throw "Processus du moteur restés après la fermeture : $($restes.Count)" }
+          Write-Host "Mise à jour avec Sosie ouvert : fermé proprement, installation réussie."
           $p = Start-Process (Join-Path $d 'Desinstaller.exe') -ArgumentList '/S', "_?=$d" -Wait -PassThru
           Start-Sleep 3
           if (Test-Path (Join-Path $d 'Sosie.exe')) { throw "Sosie.exe est resté après la désinstallation" }
@@ -188,6 +199,20 @@ jobs:
           $voix = $r."$PWD\essai.wav".voix
           if (-not $voix -or -not (Test-Path $voix) -or $voix -eq "$PWD\essai.wav") { throw "Pas de voix isolée produite : $voix" }
           "Voix isolée : $voix"
+
+      - name: Téléchargement de Seed-VC et vérification de son empreinte
+        shell: pwsh
+        run: |
+          $v = (Select-String installer.bat -Pattern 'set "SEEDVC_VERSION=(\w+)"').Matches[0].Groups[1].Value
+          $e = (Select-String installer.bat -Pattern 'set "SEEDVC_EMPREINTE=(\w+)"').Matches[0].Groups[1].Value
+          New-Item -ItemType Directory -Force "temp d'essai" | Out-Null
+          powershell -NoProfile -ExecutionPolicy Bypass -File telecharger_seedvc.ps1 -Version $v -Empreinte $e -Temp "$PWD\temp d'essai" -Destination "$PWD\seedvc_essai"
+          if ($LASTEXITCODE -ne 0) { throw "Seed-VC : empreinte ou téléchargement en échec (code $LASTEXITCODE)" }
+          if (-not (Test-Path seedvc_essai\real-time-gui.py)) { throw "Seed-VC incomplet" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File telecharger_seedvc.ps1 -Version $v -Empreinte ('0' * 64) -Temp "$PWD\temp d'essai" -Destination "$PWD\seedvc_faux"
+          if ($LASTEXITCODE -ne 2) { throw "Une mauvaise empreinte aurait dû être refusée (code $LASTEXITCODE)" }
+          if (Test-Path seedvc_faux) { throw "Une version refusée a quand même été installée" }
+          Write-Host "Seed-VC : bonne empreinte acceptée, mauvaise refusée (chemin avec apostrophe et espace)."
 
       - name: Deuxième passage (tout doit être sauté, rapide)
         shell: pwsh

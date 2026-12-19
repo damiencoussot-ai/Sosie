@@ -230,17 +230,13 @@ namespace Sosie
                 c.PermissionRequested += (s, e) =>
                 {
                     // micro, notifications, presse-papiers : seulement pour la page de Sosie
-                    if (moteur.Adresse != null && e.Uri.StartsWith(moteur.Adresse.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
-                        e.State = CoreWebView2PermissionState.Allow;
-                    else e.State = CoreWebView2PermissionState.Deny;
+                    e.State = EstLaPageDeSosie(e.Uri) ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
                 };
                 c.NewWindowRequested += (s, e) => { e.Handled = true; OuvrirDehors(e.Uri); };
                 c.NavigationStarting += (s, e) =>
                 {
-                    if (moteur.Adresse == null) return;
-                    if (e.Uri.StartsWith(moteur.Adresse.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)) return;
-                    if (e.Uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase) ||
-                        e.Uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return;
+                    if (EstLaPageDeSosie(e.Uri)) return;
+                    if (e.Uri.StartsWith("about:blank", StringComparison.OrdinalIgnoreCase)) return;
                     e.Cancel = true;
                     OuvrirDehors(e.Uri);
                 };
@@ -280,6 +276,19 @@ namespace Sosie
         }
 
         // ------------------------------------------------------------------ outils
+        /// <summary>L'adresse est-elle exactement la page locale de Sosie (même schéma, hôte et port) ?
+        /// Jamais un test de début de chaîne : « http://127.0.0.1:7860@autre-site/ » ou le port 78601 ne passent pas.</summary>
+        private bool EstLaPageDeSosie(string adresse)
+        {
+            if (moteur.Adresse == null || string.IsNullOrEmpty(adresse)) return false;
+            // téléchargement créé par la page elle-même : « blob:http://127.0.0.1:PORT/... »
+            if (adresse.StartsWith("blob:", StringComparison.OrdinalIgnoreCase)) adresse = adresse.Substring(5);
+            if (!Uri.TryCreate(adresse, UriKind.Absolute, out var u) || !Uri.TryCreate(moteur.Adresse, UriKind.Absolute, out var sosie))
+                return false;
+            return u.Scheme == sosie.Scheme && string.IsNullOrEmpty(u.UserInfo) &&
+                   string.Equals(u.Host, sosie.Host, StringComparison.OrdinalIgnoreCase) && u.Port == sosie.Port;
+        }
+
         private static void OuvrirDehors(string adresse)
         {
             try

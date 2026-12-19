@@ -100,11 +100,43 @@ namespace Sosie
             return port;
         }
 
-        /// <summary>Démarre le moteur et attend que sa page réponde. Renvoie l'adresse de la page.</summary>
+        /// <summary>Le port choisi a été pris par un autre programme entre-temps : on réessaie avec un autre.</summary>
+        private sealed class PortPris : Exception
+        {
+            public PortPris(string m) : base(m) { }
+        }
+
+        /// <summary>Démarre le moteur et attend que sa page réponde. Renvoie l'adresse de la page.
+        /// En cas d'échec, d'annulation ou de délai dépassé, le moteur est arrêté : jamais de Python orphelin.</summary>
         public async Task<string> Demarrer(Action<string> surLigne, CancellationToken annulation)
         {
             if (!File.Exists(Chemins.Python))
                 throw new InvalidOperationException("Le moteur n'est pas installé.");
+            for (int essai = 1; ; essai++)
+            {
+                try
+                {
+                    return await Essayer(surLigne, annulation);
+                }
+                catch (PortPris e) when (essai < 3)
+                {
+                    Journal.Ecrire("Port déjà pris, nouvel essai : " + e.Message);
+                    Arreter();
+                }
+                catch
+                {
+                    Arreter();
+                    throw;
+                }
+            }
+        }
+
+        private static bool SignalePortPris(string lignes) =>
+            lignes.Contains("10048") || lignes.Contains("Address already in use", StringComparison.OrdinalIgnoreCase) ||
+            lignes.Contains("Cannot find empty port", StringComparison.OrdinalIgnoreCase);
+
+        private async Task<string> Essayer(Action<string> surLigne, CancellationToken annulation)
+        {
             arretDemande = false;
             int port = PortLibre();
             string m = Chemins.Moteur;
@@ -158,7 +190,7 @@ namespace Sosie
             {
                 lock (verrouJournal) { try { journal.Dispose(); } catch { } }
                 Journal.Ecrire("Moteur arrêté, code " + SansErreur(() => p.ExitCode));
-                if (!arretDemande) Arrete?.Invoke(DernieresLignes());
+                if (!arretDemande && ReferenceEquals(python, p)) Arrete?.Invoke(DernieresLignes());
             };
             p.Start();
             TacheCommune.Rattacher(p);
@@ -173,7 +205,12 @@ namespace Sosie
             {
                 annulation.ThrowIfCancellationRequested();
                 if (p.HasExited)
-                    throw new InvalidOperationException("Le moteur de voix s'est arrêté au démarrage.\n\n" + DernieresLignes());
+                {
+                    p.WaitForExit();   // dernières lignes du journal reçues
+                    string fin = DernieresLignes();
+                    if (SignalePortPris(fin)) throw new PortPris("port " + port);
+                    throw new InvalidOperationException("Le moteur de voix s'est arrêté au démarrage.\n\n" + fin);
+                }
                 try
                 {
                     using var r = await http.GetAsync(adresse, annulation);
