@@ -24,3 +24,5 @@ pynput
 qrcode[pil]
 munch
 python-dotenv
+# resemble-perth (filigrane de Chatterbox) importe pkg_resources, retiré de setuptools à partir de la 81
+setuptools<81

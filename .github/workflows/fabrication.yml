@@ -191,7 +191,7 @@ jobs:
           env_isolation\Scripts\python.exe -c "from audio_separator.separator import Separator; import audio_separator.separator.architectures.mdx_separator, audio_separator.separator.architectures.vr_separator; print('isolation : import OK')"
           if ($LASTEXITCODE -ne 0) { throw "Le module d'isolation ne s'importe pas" }
           env\Scripts\python.exe -m pip check
-          env\Scripts\python.exe -c "import chatterbox.mtl_tts, chatterbox.vc, gradio, faster_whisper, librosa, sounddevice, soundcard, pynput, sklearn, imageio_ffmpeg, qrcode, num2words, pyloudnorm, perth; print('moteur : imports OK')"
+          env\Scripts\python.exe -c "import chatterbox.mtl_tts, chatterbox.vc, gradio, faster_whisper, librosa, sounddevice, soundcard, pynput, sklearn, imageio_ffmpeg, qrcode, num2words, pyloudnorm, perth; assert perth.PerthImplicitWatermarker is not None, 'filigrane Perth indisponible'; from chatterbox.mtl_tts import ChatterboxMultilingualTTS; print('moteur : imports OK')"
           if ($LASTEXITCODE -ne 0) { throw "Un module du moteur ne s'importe pas" }
 
       - name: Isolation de la voix pour de vrai (modèles UVR, fichier de 6 s)

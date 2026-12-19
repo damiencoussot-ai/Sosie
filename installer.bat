@@ -160,7 +160,7 @@ if not exist env\deps_ok.txt goto DEPS_INSTALLER
 fc /b env\deps_ok.txt env\deps_voulu.txt >nul 2>&1 || goto DEPS_INSTALLER
 rem Le repère ne suffit pas : on vérifie que tout est réellement présent et cohérent
 "%PY%" -c "import importlib.metadata as m, sys; sys.exit(0 if m.version('chatterbox-tts')=='0.1.7' else 1)" >nul 2>&1 || goto DEPS_INSTALLER
-"%PY%" -c "import chatterbox.mtl_tts, chatterbox.vc, gradio, faster_whisper, librosa, sounddevice, soundcard, pynput, sklearn, imageio_ffmpeg, qrcode, num2words, pyloudnorm, perth" >nul 2>&1 || goto DEPS_INSTALLER
+"%PY%" -c "import chatterbox.mtl_tts, chatterbox.vc, gradio, faster_whisper, librosa, sounddevice, soundcard, pynput, sklearn, imageio_ffmpeg, qrcode, num2words, pyloudnorm, perth; assert perth.PerthImplicitWatermarker is not None" >nul 2>&1 || goto DEPS_INSTALLER
 rem pip check se plaint toujours de chatterbox-tts : il demande torch 2.6, on utilise volontairement la 2.9.1.
 rem Seules ses lignes sont ignorées ; tout autre conflit relance l'installation.
 "%PY%" -m pip check > env\pip_check.txt 2>&1
