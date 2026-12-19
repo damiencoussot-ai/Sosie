@@ -179,14 +179,16 @@ echo [4/7] Module d'isolation de la voix - retire le son du jeu et la musique...
 if not exist env_isolation\Scripts\python.exe goto ISO_INSTALLER
 if not exist env_isolation\iso_ok.txt goto ISO_INSTALLER
 fc /b env_isolation\iso_ok.txt contraintes_isolation.txt >nul 2>&1 || goto ISO_INSTALLER
-env_isolation\Scripts\python.exe -c "from audio_separator.separator import Separator" >nul 2>&1 || goto ISO_INSTALLER
+env_isolation\Scripts\python.exe -c "from audio_separator.separator import Separator; import audio_separator.separator.architectures.mdx_separator, audio_separator.separator.architectures.vr_separator" >nul 2>&1 || goto ISO_INSTALLER
 echo       Déjà installé et vérifié, étape sautée.
 goto SEEDVC
 :ISO_INSTALLER
 if exist env_isolation rmdir /s /q env_isolation
 "%PYEXE%" %PYARG% -m venv env_isolation
 env_isolation\Scripts\python.exe -m pip install --upgrade pip >nul 2>&1
-env_isolation\Scripts\python.exe -m pip install "audio-separator[cpu]" -c contraintes_isolation.txt
+rem audioread : audio-separator l'importe sans le déclarer, et librosa 1.0 ne l'apporte plus
+env_isolation\Scripts\python.exe -m pip install "audio-separator[cpu]" audioread -c contraintes_isolation.txt
+if not errorlevel 1 env_isolation\Scripts\python.exe -c "from audio_separator.separator import Separator; import audio_separator.separator.architectures.mdx_separator, audio_separator.separator.architectures.vr_separator"
 if not errorlevel 1 copy /y contraintes_isolation.txt env_isolation\iso_ok.txt >nul
 if errorlevel 1 (
   echo [ATTENTION] Module d'isolation non installé. Sosie marche quand même,

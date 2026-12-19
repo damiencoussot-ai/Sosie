@@ -170,11 +170,24 @@ jobs:
       - name: Modules vraiment importables
         shell: pwsh
         run: |
-          env_isolation\Scripts\python.exe -c "from audio_separator.separator import Separator; print('isolation : import OK')"
+          env_isolation\Scripts\python.exe -c "from audio_separator.separator import Separator; import audio_separator.separator.architectures.mdx_separator, audio_separator.separator.architectures.vr_separator; print('isolation : import OK')"
           if ($LASTEXITCODE -ne 0) { throw "Le module d'isolation ne s'importe pas" }
           env\Scripts\python.exe -m pip check
           env\Scripts\python.exe -c "import chatterbox.mtl_tts, chatterbox.vc, gradio, faster_whisper, librosa, sounddevice, soundcard, pynput, sklearn, imageio_ffmpeg, qrcode, num2words, pyloudnorm, perth; print('moteur : imports OK')"
           if ($LASTEXITCODE -ne 0) { throw "Un module du moteur ne s'importe pas" }
+
+      - name: Isolation de la voix pour de vrai (modèles UVR, fichier de 6 s)
+        shell: pwsh
+        run: |
+          env\Scripts\python.exe -c "import numpy as np, soundfile as sf; t=np.arange(6*44100)/44100; v=0.3*np.sin(2*np.pi*180*t)*(1+0.5*np.sin(2*np.pi*3*t)); n=0.05*np.random.default_rng(0).standard_normal(t.size); sf.write('essai.wav', np.stack([v+n, v+n],1).astype('float32'), 44100)"
+          env_isolation\Scripts\python.exe isoler.py --precharger
+          if ($LASTEXITCODE -ne 0) { throw "Téléchargement des modèles d'isolation en échec" }
+          env_isolation\Scripts\python.exe isoler.py "$PWD\sortie_isolation" "$PWD\essai.wav" | Tee-Object isolation.txt
+          if ($LASTEXITCODE -ne 0) { throw "isoler.py en échec" }
+          $r = (Get-Content isolation.txt | Select-Object -Last 1) | ConvertFrom-Json
+          $voix = $r."$PWD\essai.wav".voix
+          if (-not $voix -or -not (Test-Path $voix) -or $voix -eq "$PWD\essai.wav") { throw "Pas de voix isolée produite : $voix" }
+          "Voix isolée : $voix"
 
       - name: Deuxième passage (tout doit être sauté, rapide)
         shell: pwsh
