@@ -48,7 +48,7 @@ def _theme():
         "input_border_color_focus": CYAN,
         "input_placeholder_color": "#5b6b84",
         "button_primary_background_fill": f"linear-gradient(90deg, {CYAN}, {VIOLET})",
-        "button_primary_background_fill_hover": f"linear-gradient(90deg, #67e8f9, #a78bfa)",
+        "button_primary_background_fill_hover": "linear-gradient(90deg, #67e8f9, #a78bfa)",
         "button_primary_text_color": "#04111d",
         "button_primary_border_color": "transparent",
         "button_secondary_background_fill": "rgba(30, 41, 59, 0.8)",
