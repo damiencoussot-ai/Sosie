@@ -114,7 +114,7 @@ jobs:
           path: captures/
           if-no-files-found: ignore
 
-      - name: Livraison (branche « livraison » : le dernier installateur et les captures)
+      - name: "Livraison : branche livraison, dernier installateur et captures"
         if: github.ref_type == 'branch'
         shell: pwsh
         run: |
