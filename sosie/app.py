@@ -763,10 +763,11 @@ with gr.Blocks(title="Sosie") as app:
     # ============================================================ 🎤 VOIX
     with gr.Tab("🎤 Voix"):
         with gr.Group(visible=not lister_profils()) as bloc_essai:
-            gr.Markdown("### 🧪 Pas encore de voix ? Essaie tout de suite\nTrois voix d'essai prêtes à l'emploi "
-                        "(une naturelle, une grave, une aiguë), pour tester « Faire parler », la soundboard et la voix "
+            gr.Markdown("### 🧪 Pas encore de voix ? Essaie tout de suite\nNeuf voix d'essai prêtes à l'emploi "
+                        "(naturelle, grave, très grave, aiguë, petite voix, énergique, commentateur, calme, conteur), "
+                        "pour tester « Faire parler », la soundboard et la voix "
                         "en direct sans enregistrer personne. C'est la voix de démonstration fournie avec Chatterbox, "
-                        "le moteur de Sosie. Environ 1 à 2 minutes.")
+                        "le moteur de Sosie. Environ 2 à 3 minutes.")
             bouton_essai = gr.Button("🧪 Ajouter les voix d'essai", variant="primary")
         msg_essai = gr.Markdown()
         gr.Markdown("### Ajoute la voix d'un pote\nDépose ses vocaux, clips ou vidéos de parties, même avec le son du jeu. "

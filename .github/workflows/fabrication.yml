@@ -163,7 +163,7 @@ jobs:
   moteur:
     # installer.bat pour de vrai sur un Windows neuf (mode processeur, modèles non téléchargés), puis l'interface
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
@@ -239,10 +239,10 @@ jobs:
 
       - name: Voix d'essai pour de vrai (Chatterbox sur le processeur)
         shell: pwsh
-        timeout-minutes: 40
+        timeout-minutes: 80
         run: |
           $env:HF_HOME = "$PWD\modeles\hf"; $env:PYTHONIOENCODING = 'utf-8'
-          env\Scripts\python.exe -c "from sosie.moteur import Moteur, lister_profils, references; print(Moteur().creer_voix_essai()); p = lister_profils(); print(p, [len(references(x)) for x in p]); assert len(p) == 3 and all(len(references(x)) >= 2 for x in p)"
+          env\Scripts\python.exe -c "from sosie.moteur import Moteur, lister_profils, references; print(Moteur().creer_voix_essai()); p = lister_profils(); print(p, [len(references(x)) for x in p]); assert len(p) == 9 and all(len(references(x)) >= 2 for x in p)"
           if ($LASTEXITCODE -ne 0) { throw "Création des voix d'essai en échec" }
 
       - name: Démarrage de l'interface (comme Sosie.exe)
