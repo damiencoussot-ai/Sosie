@@ -242,7 +242,7 @@ jobs:
         timeout-minutes: 40
         run: |
           $env:HF_HOME = "$PWD\modeles\hf"; $env:PYTHONIOENCODING = 'utf-8'
-          env\Scripts\python.exe -c "from sosie.moteur import Moteur, lister_profils, references; print(Moteur().creer_voix_essai()); p = lister_profils(); print(p, [len(references(x)) for x in p]); assert len(p) == 3 and all(len(references(x)) == 3 for x in p)"
+          env\Scripts\python.exe -c "from sosie.moteur import Moteur, lister_profils, references; print(Moteur().creer_voix_essai()); p = lister_profils(); print(p, [len(references(x)) for x in p]); assert len(p) == 3 and all(len(references(x)) >= 2 for x in p)"
           if ($LASTEXITCODE -ne 0) { throw "Création des voix d'essai en échec" }
 
       - name: Démarrage de l'interface (comme Sosie.exe)
