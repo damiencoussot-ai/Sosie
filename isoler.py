@@ -10,12 +10,19 @@ La dernière ligne affichée est un JSON
 """
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 
-from audio_separator.separator import Separator
-
 RACINE = Path(__file__).resolve().parent
+
+# audio-separator exige « ffmpeg » dans le PATH : installer.bat en copie un (celui d'imageio-ffmpeg)
+# dans outils\, pour ne pas demander à l'utilisateur d'installer FFmpeg lui-même.
+_OUTILS = RACINE / "outils"
+if (_OUTILS / "ffmpeg.exe").exists() or (_OUTILS / "ffmpeg").exists():
+    os.environ["PATH"] = str(_OUTILS) + os.pathsep + os.environ.get("PATH", "")
+
+from audio_separator.separator import Separator  # noqa: E402  (après le réglage du PATH)
 
 # Étape 1 : la voix contre tout le reste (musique, son du jeu).
 # Étape 2 : nettoyage des bruits restants sur la voix extraite.

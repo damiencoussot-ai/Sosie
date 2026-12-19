@@ -176,6 +176,9 @@ rem ================= [4/7] Isolation de la voix =================
 :ISOLATION
 echo.
 echo [4/7] Module d'isolation de la voix - retire le son du jeu et la musique...
+rem audio-separator a besoin de ffmpeg : on lui donne celui que Sosie a déjà, sans rien installer dans Windows
+if not exist outils\ffmpeg.exe "%PY%" -c "import imageio_ffmpeg, shutil, os; os.makedirs('outils', exist_ok=True); shutil.copyfile(imageio_ffmpeg.get_ffmpeg_exe(), os.path.join('outils', 'ffmpeg.exe'))"
+if not exist outils\ffmpeg.exe echo [ATTENTION] ffmpeg introuvable pour l'isolation de la voix.
 if not exist env_isolation\Scripts\python.exe goto ISO_INSTALLER
 if not exist env_isolation\iso_ok.txt goto ISO_INSTALLER
 fc /b env_isolation\iso_ok.txt contraintes_isolation.txt >nul 2>&1 || goto ISO_INSTALLER
