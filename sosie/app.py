@@ -9,6 +9,7 @@ os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")   # aucune statistiqu
 import gradio as gr
 
 from .effets import EFFETS, appliquer_fichier
+from .capture import DOSSIER_CAPTURES, CaptureRapide, lister_captures
 from .enregistreur import Enregistreur
 from .journal import log, rapport_diagnostic
 from .moteur import (DOSSIER_PADS, USAGE_PRIVE, Moteur, nettoyer_temporaires, diagnostic, isolation_disponible,
@@ -23,6 +24,7 @@ moteur = Moteur()
 sb = Soundboard()
 telecommande = Telecommande(sb)
 enregistreur = Enregistreur()
+capture = CaptureRapide()
 voix_direct = TempsReel()
 sb.voix_direct = voix_direct
 
@@ -194,6 +196,20 @@ def ui_creer(nom, analyse, choisis, accord, usages, note):
             gr.update(choices=profils), gr.update(choices=profils), gr.update(choices=profils, value=choisi),
             [], None, None, gr.update(choices=[], value=[]),
             gr.update(value=f"Salut les gars, c'est {cree} ! On lance une partie ?") if choisi else gr.update())
+
+
+def ui_voix_essai(progress=gr.Progress()):
+    try:
+        msg = moteur.creer_voix_essai(progress)
+    except Exception as e:
+        raise _erreur(e)
+    from .moteur import VOIX_ESSAI
+    profils = lister_profils()
+    premiere = VOIX_ESSAI[0][0] if VOIX_ESSAI[0][0] in profils else None
+    maj = gr.update(choices=profils, value=premiere)
+    return (msg, maj, maj, gr.update(choices=profils), gr.update(choices=profils), maj,
+            gr.update(value="Salut les gars, c'est la voix d'essai de Sosie ! On lance une partie ?"),
+            gr.update(visible=False))
 
 
 def ui_nom_choisi(nom):
@@ -387,6 +403,11 @@ def ui_demarrage_auto():
             etat = "Son en jeu : arrêté." if cable else "Son en jeu : installe VB-Cable pour l'activer."
     except Exception as e:
         etat = f"⚠️ {e}"
+    try:
+        if not capture.active:
+            _lancer_capture(reglages_capture())
+    except Exception as e:
+        log.error(f"capture rapide : {e}")
     return (*menus[:3], msg, etat, _statut_html())
 
 
@@ -402,6 +423,8 @@ def _statut_html():
         pastille("Son en jeu actif" if sb.actif else "Son en jeu arrêté", ok=sb.actif),
         pastille(f"Voix transformée : {voix_direct.profil}" if voix_direct.actif else "Voix transformée éteinte",
                  ok=voix_direct.actif),
+        pastille("🔴 Enregistrement en cours" if capture.en_enregistrement else
+                 ("Capture rapide prête" if capture.active else "Capture rapide arrêtée"), ok=capture.active),
     ]
     # Voyant du micro : il suit le son qui passe VRAIMENT, pas seulement l'autorisation
     etat = sb.etat_micro()
@@ -595,6 +618,124 @@ def ui_importer(fichiers):
     return tableau_pads(), gr.update(choices=choix_pads())
 
 
+# ---------------------------------------------------------------- capture rapide
+CAPTURE_DEFAUT = {"capture_active": True, "capture_pc": True, "capture_micro": True, "capture_secondes": 30,
+                  "capture_garder": "ctrl+alt+r", "capture_libre": "ctrl+alt+e"}
+
+
+def reglages_capture() -> dict:
+    r = reglages()
+    return {k: r.get(k, v) for k, v in CAPTURE_DEFAUT.items()}
+
+
+def _lancer_capture(rc: dict) -> str:
+    if not rc["capture_active"]:
+        capture.arreter()
+        return capture.etat()
+    return capture.demarrer(rc["capture_pc"], rc["capture_micro"], rc["capture_secondes"],
+                            nom_micro=reglages().get("entree_micro"),
+                            raccourci_garder=rc["capture_garder"], raccourci_libre=rc["capture_libre"])
+
+
+def ui_appliquer_capture(active, pc, micro, secondes, garder, libre):
+    rc = {"capture_active": bool(active), "capture_pc": bool(pc), "capture_micro": bool(micro),
+          "capture_secondes": int(secondes), "capture_garder": (garder or "").strip(),
+          "capture_libre": (libre or "").strip()}
+    sauver_reglages({**reglages(), **rc})
+    return _lancer_capture(rc), _texte_capture()
+
+
+def _texte_capture() -> str:
+    rc = reglages_capture()
+    return (f"Sosie garde en mémoire les **{rc['capture_secondes']} dernières secondes** de ce que tu entends "
+            f"(Discord, jeu…) et de ton micro. N'importe où, même en plein Discord : **{rc['capture_garder']}** "
+            f"pour les garder, **{rc['capture_libre']}** pour démarrer puis arrêter un enregistrement. "
+            "Un bip te confirme. Rien n'est enregistré sur le disque tant que tu n'appuies pas. "
+            "*Préviens tes potes quand tu les enregistres.*")
+
+
+def choix_captures() -> list[tuple[str, str]]:
+    import soundfile as sf
+    sortie = []
+    for f in lister_captures():
+        nom = Path(f).stem
+        type_ = "💾 Replay" if nom.startswith("replay") else "⏺ Enregistrement"
+        try:
+            jour, heure = nom.split("_")[1:3]
+            quand = f"{jour[8:10]}/{jour[5:7]} à {heure.replace('-', ':')}"
+        except Exception:
+            quand = nom
+        try:
+            d = sf.info(f).duration
+            duree = f"{d:.0f} s" if d < 60 else f"{int(d // 60)} min {int(d % 60):02d}"
+        except Exception:
+            duree = "?"
+        sortie.append((f"{type_} · {quand} · {duree}", f))
+    return sortie
+
+
+def _rafraichir_captures(choisi=None):
+    choix = choix_captures()
+    valeur = choisi if choisi in [c[1] for c in choix] else (choix[0][1] if choix else None)
+    return gr.update(choices=choix, value=valeur)
+
+
+def ui_capture_garder():
+    fichier, msg = capture.garder()
+    return msg, _rafraichir_captures(fichier), fichier
+
+
+def ui_capture_libre():
+    fichier, msg = capture.basculer_libre()
+    return msg, _rafraichir_captures(fichier), fichier
+
+
+def ui_capture_tick(nb_connu):
+    n = len(lister_captures())
+    if n != nb_connu:   # une capture faite au raccourci (Discord, jeu) apparaît toute seule
+        choix = _rafraichir_captures()
+        return capture.etat(), choix, n, (choix["value"] if isinstance(choix, dict) else None)
+    return capture.etat(), gr.update(), n, gr.update()
+
+
+def _capture_existe(f) -> bool:
+    import os
+    return bool(f) and os.path.exists(f) and DOSSIER_CAPTURES.resolve() in Path(f).resolve().parents
+
+
+def ui_capture_pad(f):
+    import shutil
+    if not _capture_existe(f):
+        return "Choisis un enregistrement.", tableau_pads(), gr.update()
+    dest = DOSSIER_PADS / "captures"
+    dest.mkdir(parents=True, exist_ok=True)
+    copie = dest / Path(f).name
+    shutil.copy(f, copie)   # copie : la soundboard garde le son même si la capture est effacée
+    ajouter_pad(str(copie), nom=Path(f).stem.replace("_", " "))
+    sb.cache.clear()
+    return "➕ Ajouté à ta soundboard (onglet 🎮 En jeu, « Mes sons »).", tableau_pads(), gr.update(choices=choix_pads())
+
+
+def ui_capture_vers(f, liste):
+    if not _capture_existe(f):
+        return "Choisis un enregistrement.", liste
+    liste = list(liste or [])
+    if f not in liste:
+        liste.append(f)
+    return f"✅ Ajouté ({len(liste)} enregistrement(s) prêt(s)) : va dans l'onglet correspondant pour continuer.", liste
+
+
+def ui_capture_suppr(f):
+    if not _capture_existe(f):
+        return "Choisis un enregistrement.", _rafraichir_captures(), None
+    try:
+        Path(f).unlink()
+    except OSError as e:
+        return f"Impossible de supprimer : {e}", _rafraichir_captures(f), f
+    choix = _rafraichir_captures()
+    return "🗑️ Supprimé.", choix, choix["value"] if isinstance(choix, dict) else None
+
+
 def ui_nouveau_code():
     telecommande.regenerer_jeton()
     return ui_telecommande()
@@ -621,12 +762,20 @@ with gr.Blocks(title="Sosie") as app:
 
     # ============================================================ 🎤 VOIX
     with gr.Tab("🎤 Voix"):
+        with gr.Group(visible=not lister_profils()) as bloc_essai:
+            gr.Markdown("### 🧪 Pas encore de voix ? Essaie tout de suite\nTrois voix d'essai prêtes à l'emploi "
+                        "(une naturelle, une grave, une aiguë), pour tester « Faire parler », la soundboard et la voix "
+                        "en direct sans enregistrer personne. C'est la voix de démonstration fournie avec Chatterbox, "
+                        "le moteur de Sosie. Environ 1 à 2 minutes.")
+            bouton_essai = gr.Button("🧪 Ajouter les voix d'essai", variant="primary")
+        msg_essai = gr.Markdown()
         gr.Markdown("### Ajoute la voix d'un pote\nDépose ses vocaux, clips ou vidéos de parties, même avec le son du jeu. "
                     "Sosie fait le tri tout seul.")
         fichiers = gr.File(label="Glisse ses enregistrements ici (audio ou vidéo)", file_count="multiple", height=150)
         bloc_enregistreur(enregistrements_voix)
         bouton_analyser = gr.Button("🔍 Analyser", variant="primary", size="lg")
         rapport = gr.Markdown()
+        bouton_essai_2 = gr.Button("🧪 Ajouter ou refaire les voix d'essai", size="sm")
 
         with gr.Group(visible=True):
             with gr.Row():
@@ -734,6 +883,36 @@ with gr.Blocks(title="Sosie") as app:
             bouton_micro_off = gr.Button("🔇 Ne plus faire passer ma voix", visible=micro_ok)
         etat_micro = gr.Markdown("Si Discord ou ton jeu utilise **CABLE Output**, active « Faire passer ma voix » "
                                  "pour que tes potes t'entendent aussi." if not reglages().get("micro_mixe") else "")
+
+        with gr.Accordion("⏺ Enregistrer quand tu veux (Discord, jeu, vidéo…)", open=True):
+            texte_capture = gr.Markdown(_texte_capture())
+            etat_capture = gr.Markdown(capture.etat())
+            with gr.Row():
+                bouton_cap_garder = gr.Button("💾 Garder les dernières secondes", variant="primary")
+                bouton_cap_libre = gr.Button("⏺ Démarrer / ⏹ Arrêter un enregistrement")
+            with gr.Row():
+                liste_captures = gr.Dropdown(choix_captures(), label="Mes enregistrements (le plus récent en haut)",
+                                             value=None, scale=2)
+                ecoute_capture = gr.Audio(type="filepath", label="Écoute", scale=2)
+            with gr.Row():
+                bouton_cap_pad = gr.Button("➕ Ajouter à ma soundboard", size="sm")
+                bouton_cap_voix = gr.Button("🎤 Créer une voix avec", size="sm")
+                bouton_cap_vc = gr.Button("🎭 Changer la voix dedans", size="sm")
+                bouton_cap_suppr = gr.Button("🗑️ Supprimer", size="sm")
+            msg_capture = gr.Markdown()
+            nb_captures = gr.State(len(lister_captures()))
+            with gr.Accordion("Réglages de l'enregistrement", open=False):
+                rc0 = reglages_capture()
+                with gr.Row():
+                    cap_active = gr.Checkbox(value=rc0["capture_active"], label="Capture rapide active")
+                    cap_pc = gr.Checkbox(value=rc0["capture_pc"], label="Le son du PC (tes potes, le jeu)")
+                    cap_micro = gr.Checkbox(value=rc0["capture_micro"], label="Mon micro")
+                with gr.Row():
+                    cap_secondes = gr.Slider(10, 120, value=rc0["capture_secondes"], step=5,
+                                             label="Secondes gardées en mémoire")
+                    cap_garder = gr.Textbox(value=rc0["capture_garder"], label="Raccourci : garder")
+                    cap_libre = gr.Textbox(value=rc0["capture_libre"], label="Raccourci : démarrer / arrêter")
+                bouton_cap_ok = gr.Button("✔ Appliquer")
 
         with gr.Group(visible=direct_disponible()) as bloc_direct:
             gr.Markdown("### 🎭 Parle en direct avec sa voix")
@@ -850,6 +1029,9 @@ with gr.Blocks(title="Sosie") as app:
                         enregistrements_voix, fichiers, analyse_state, choisis, texte]).then(
         lambda: (gr.update(choices=lister_profils(), value=None), False), None, [nom, accord])
     nom.change(ui_nom_choisi, nom, [accord, usages, note])
+    for b in (bouton_essai, bouton_essai_2):
+        b.click(ui_voix_essai, None, [msg_essai, profil, profil_vc, profil_applio, profil_suppr, profil_direct,
+                                      texte, bloc_essai])
     bouton_applio.click(ui_applio, profil_applio, msg_applio)
     bouton_suppr.click(ui_supprimer_voix, [profil_suppr, confirme_suppr],
                        [msg_suppr, profil, profil_vc, profil_applio, profil_suppr, profil_direct, confirme_suppr,
@@ -888,6 +1070,17 @@ with gr.Blocks(title="Sosie") as app:
                        etat_vd).then(_statut_html, None, statut)
     bouton_vd_off.click(ui_voix_direct_stop, None, etat_vd).then(_statut_html, None, statut)
     surveillance.tick(ui_surveiller_direct, None, [etat_vd, statut])
+    surveillance.tick(ui_capture_tick, nb_captures, [etat_capture, liste_captures, nb_captures, ecoute_capture])
+    bouton_cap_garder.click(ui_capture_garder, None, [msg_capture, liste_captures, ecoute_capture])
+    bouton_cap_libre.click(ui_capture_libre, None, [msg_capture, liste_captures, ecoute_capture])
+    liste_captures.change(lambda f: f, liste_captures, ecoute_capture)
+    bouton_cap_pad.click(ui_capture_pad, liste_captures, [msg_capture, pads_tab, pad_choix]).then(
+        plus_un, pads_version, pads_version)
+    bouton_cap_voix.click(ui_capture_vers, [liste_captures, enregistrements_voix], [msg_capture, enregistrements_voix])
+    bouton_cap_vc.click(ui_capture_vers, [liste_captures, enregistrements_vc], [msg_capture, enregistrements_vc])
+    bouton_cap_suppr.click(ui_capture_suppr, liste_captures, [msg_capture, liste_captures, ecoute_capture])
+    bouton_cap_ok.click(ui_appliquer_capture, [cap_active, cap_pc, cap_micro, cap_secondes, cap_garder, cap_libre],
+                        [etat_capture, texte_capture])
 
     pad_choix.change(ui_selection, pad_choix, [pad_nom, pad_raccourci, pad_volume, pad_apercu])
     bouton_pad_ok.click(ui_enregistrer_pad, [pad_choix, pad_nom, pad_raccourci, pad_volume],
@@ -935,7 +1128,7 @@ def main():
     integre = bool(port)
     app.queue().launch(server_name="127.0.0.1", server_port=int(port) if port else None, inbrowser=not integre,
                        theme=THEME, css=CSS, footer_links=[],
-                       allowed_paths=[str(DOSSIER_PADS), tempfile.gettempdir()])
+                       allowed_paths=[str(DOSSIER_PADS), str(DOSSIER_CAPTURES), tempfile.gettempdir()])
 
 
 if __name__ == "__main__":

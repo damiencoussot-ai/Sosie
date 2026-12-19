@@ -250,6 +250,19 @@ def references(profil: str) -> list[Path]:
 # --------------------------------------------------------------------------
 USAGE_PRIVE = "Usage privé entre nous"
 
+# Voix d'essai : la voix de démonstration de Chatterbox et deux variantes (demi-tons)
+VOIX_ESSAI = [("Essai 1 - Naturelle", 0), ("Essai 2 - Grave", -4), ("Essai 3 - Aiguë", 4)]
+USAGES_ESSAI = ("Usage privé entre nous", "Discord", "Stream en direct", "Vidéos / clips publiés")
+PHRASES_ESSAI = [
+    "Salut tout le monde, c'est moi, la voix d'essai de Sosie. Je peux dire tout ce que tu écris.",
+    "Aujourd'hui il fait plutôt beau, alors on pourrait sortir faire un tour en ville cet après-midi.",
+    "Attends, attends, regarde derrière toi ! Il arrive, il est juste là, vite, cours !",
+    "Franchement, cette partie était incroyable. On recommence tout de suite, je suis chaud.",
+    "Je réfléchis à voix haute : il faudrait acheter du pain, du lait, et peut-être des fraises.",
+    "Bonne nuit à tous, merci d'être passés sur le stream, et à demain pour la suite de l'aventure.",
+    "Un, deux, trois, quatre, cinq. Le chat dort sur le canapé pendant que la pluie tombe dehors.",
+]
+
 
 def valider_profil(profil: str) -> str:
     """Refuse tout nom qui n'est pas une voix existante (empêche « ../.. »)."""
@@ -611,6 +624,74 @@ class Moteur:
             f"Réalisme maximal (RVC) : {jauge} % des 10 min recommandées"
             + (" — tu peux entraîner le modèle." if jauge >= 100 else " — ajoute d'autres enregistrements pour aller plus loin.")
         )
+
+    # ----------------------------------------------- voix d'essai
+    def creer_voix_essai(self, progression=None) -> str:
+        """Crée les voix d'essai, pour tout essayer sans enregistrer personne : la voix de démonstration
+        officielle de Chatterbox (fournie par Resemble AI, licence MIT), et deux variantes, plus grave et
+        plus aiguë. Ce ne sont les voix de personne de ton entourage : aucun accord à demander."""
+        from huggingface_hub import hf_hub_download
+        from chatterbox.mtl_tts import Conditionals
+
+        def avance(x, msg):
+            if progression:
+                progression(x, desc=msg)
+
+        avance(0.02, "Chargement du moteur de voix…")
+        with self.verrou:
+            tts = self.tts
+            # La voix de démonstration : celle livrée avec le modèle (rechargée, car chaque génération
+            # avec une autre voix la remplace en mémoire)
+            tts.conds = Conditionals.load(hf_hub_download("ResembleAI/chatterbox", "conds.pt"),
+                                          map_location="cpu").to(self.appareil)
+            morceaux = []
+            for i, phrase in enumerate(PHRASES_ESSAI):
+                avance(0.05 + 0.6 * i / len(PHRASES_ESSAI), f"Voix d'essai : phrase {i + 1}/{len(PHRASES_ESSAI)}")
+                torch.manual_seed(4242 + i)
+                wav = tts.generate(phrase, language_id="fr", exaggeration=0.5, cfg_weight=0.5)
+                morceaux.append(wav.squeeze(0).cpu().numpy().astype(np.float32))
+            sr = tts.sr
+        if sr != 24000:
+            morceaux = [librosa.resample(m, orig_sr=sr, target_sr=24000) for m in morceaux]
+        consentement = {
+            "accord": True,
+            "usages": list(USAGES_ESSAI),
+            "note": "Voix d'essai de Sosie : voix de démonstration de Chatterbox (Resemble AI, licence MIT).",
+        }
+        faites = []
+        for k, (nom, demi_tons) in enumerate(VOIX_ESSAI):
+            avance(0.7 + 0.3 * k / len(VOIX_ESSAI), f"Préparation de « {nom} »…")
+            segs = morceaux if demi_tons == 0 else [
+                librosa.effects.pitch_shift(m, sr=24000, n_steps=demi_tons).astype(np.float32) for m in morceaux]
+            dossier = DOSSIER_VOIX / nom
+            extraits = dossier / "extraits"
+            if dossier.exists():
+                shutil.rmtree(dossier)
+            extraits.mkdir(parents=True)
+            for i, s in enumerate(segs):
+                sf.write(extraits / f"{i:05d}.wav", s, 24000)
+            for i, ref in enumerate(_meilleures_fenetres(segs, 24000, NB_REFERENCES), 1):
+                sf.write(dossier / f"reference_{i}.wav", ref, 24000)
+            emb = self._embeds([librosa.resample(s, orig_sr=24000, target_sr=16000) for s in segs])
+            centre = emb.mean(axis=0)
+            centre /= np.linalg.norm(centre) + 1e-9
+            np.save(dossier / "empreinte.npy", centre)
+            f0 = hauteur_mediane(np.concatenate(segs), 24000)
+            fiche = {
+                "nom": nom, "essai": True,
+                "cree_le": datetime.now().isoformat(timespec="seconds"),
+                "consentement": consentement, "consentements": [consentement],
+                "voix_utilisable_min": round(sum(len(s) for s in segs) / 24000 / 60, 1),
+                "ressemblance_base": round(float(np.median(emb @ centre)), 3),
+                "hauteur_hz": round(f0, 1) if f0 else None,
+                "textes": {f"{i:05d}.wav": p for i, p in enumerate(PHRASES_ESSAI)},
+            }
+            (dossier / "profil.json").write_text(json.dumps(fiche, ensure_ascii=False, indent=2), encoding="utf-8")
+            faites.append(nom)
+        avance(1.0, "Terminé")
+        log.info(f"voix d'essai créées : {', '.join(faites)}")
+        return (f"🧪 {len(faites)} voix d'essai prêtes : {', '.join(faites)}. Choisis-en une dans « Faire parler », "
+                "« Changer une voix » ou la voix en direct. Tu peux les supprimer quand tu veux.")
 
     def dossier_entrainement(self, profil: str) -> str:
         """Prépare un dossier prêt à glisser dans Applio pour entraîner RVC."""

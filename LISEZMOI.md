@@ -17,6 +17,11 @@ En cas de souci : le bouton **« Réparer l'installation »** en haut de la fen�
 
 Pour les curieux : le moteur se trouve dans `%LOCALAPPDATA%\Programs\Sosie\moteur`, et `installer.bat` / `lancer.bat` y marchent encore à la main.
 
+## Pour essayer tout de suite
+
+- **Voix d'essai** : onglet 🎤 Voix → « 🧪 Ajouter les voix d'essai ». Trois voix prêtes en 1 à 2 minutes (naturelle, grave, aiguë) pour tester Faire parler, la soundboard et la voix en direct sans enregistrer personne. C'est la voix de démonstration fournie avec Chatterbox (licence MIT).
+- **Enregistrer quand tu veux** (onglet 🎮 En jeu) : Sosie garde en mémoire les 30 dernières secondes de ce que tu entends (Discord, jeu…) et de ton micro. N'importe où, même en plein Discord : **ctrl+alt+r** garde ces 30 secondes, **ctrl+alt+e** démarre puis arrête un enregistrement (30 min max). Un bip confirme. Ensuite, un clic pour l'ajouter à ta soundboard, créer une voix avec, ou changer la voix dedans. Rien n'est écrit sur le disque tant que tu n'appuies pas. Préviens tes potes quand tu les enregistres.
+
 ## Les 4 onglets
 
 1. **Ajouter une voix** : dépose des vidéos ou des audios (une partie de Call of Duty, des vocaux Discord…), ou enregistre directement le son du PC ou un micro. Clique sur Analyser : Sosie isole la voix, écarte les cris et le bruit, puis sépare les personnes. Écoute les aperçus, coche ton ami, confirme son accord, et c'est terminé. Tu peux compléter une voix plus tard avec d'autres fichiers.

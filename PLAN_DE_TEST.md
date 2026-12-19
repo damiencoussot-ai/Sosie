@@ -27,6 +27,12 @@ En cas de problème : onglet ❔ Aide → « Préparer le rapport » → copie-l
 15. Gestionnaire des tâches : % carte graphique ___  mémoire carte ___  processeur ___
 16. Ta vraie voix passe-t-elle en même temps (double voix, écho) ? ___
 
+## D bis. Nouveautés
+14b. Voix d'essai : 🧪 Ajouter les voix d'essai → ⏱ ___  Les 3 voix parlent-elles français correctement ? ___
+14c. En plein Discord, ctrl+alt+r : bip entendu ? Le replay apparaît-il dans « Mes enregistrements » ? On entend tes potes ET ta voix ? ___
+14d. ctrl+alt+e, parle 1 min, ctrl+alt+e : deux bips puis un bip ? Fichier complet ? ___
+14e. « Ajouter à ma soundboard » sur un replay : le son se joue dans Discord ? ___
+
 ## E. Récupération
 17. Ferme Sosie pendant la voix en direct : le micro est-il libéré tout de suite ? Relance : tout redémarre ? ___
 
