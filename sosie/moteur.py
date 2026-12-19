@@ -261,6 +261,10 @@ PHRASES_ESSAI = [
     "Je réfléchis à voix haute : il faudrait acheter du pain, du lait, et peut-être des fraises.",
     "Bonne nuit à tous, merci d'être passés sur le stream, et à demain pour la suite de l'aventure.",
     "Un, deux, trois, quatre, cinq. Le chat dort sur le canapé pendant que la pluie tombe dehors.",
+    "Tu sais quoi ? J'ai trouvé un petit restaurant génial près de la gare, il faut absolument qu'on y aille.",
+    "Allez, on se concentre. Toi tu passes par la gauche, moi je couvre la droite, et on se retrouve au milieu.",
+    "Oh non, j'ai encore oublié mes clés à la maison. C'est la troisième fois cette semaine, je n'en reviens pas.",
+    "Merci beaucoup pour ton aide, vraiment. Sans toi je n'y serais jamais arrivé, je te dois un grand service.",
 ]
 
 
