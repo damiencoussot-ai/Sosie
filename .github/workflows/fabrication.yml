@@ -98,7 +98,13 @@ jobs:
           if ($s.HasExited) { throw "Sosie.exe s'est fermé tout seul au démarrage (code $($s.ExitCode))" }
           $p = Start-Process (Resolve-Path "Sosie-Setup-${{ steps.version.outputs.version }}.exe").Path -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Mise à jour avec Sosie ouvert en échec (code $($p.ExitCode))" }
-          if (-not $s.HasExited) { throw "Sosie.exe n'a pas été fermé par l'installateur" }
+          if (-not $s.HasExited) {
+            # diagnostic : ce que voit la détection de l'installateur
+            $env:SOSIE_DIR = $d
+            Write-Host "SOSIE_DIR=$d ; chemin du processus : $($s.Path) ; registre : $((Get-ItemProperty HKCU:\Software\Sosie -ErrorAction SilentlyContinue).Dossier)"
+            powershell -NoProfile -ExecutionPolicy Bypass -Command "`$d = `$env:SOSIE_DIR; `$p = @(Get-Process Sosie, python, pythonw -ErrorAction SilentlyContinue | Where-Object { `$_.Path -and `$_.Path.StartsWith(`$d + '\', [StringComparison]::OrdinalIgnoreCase) }); 'trouvés : ' + `$p.Count"
+            throw "Sosie.exe n'a pas été fermé par l'installateur"
+          }
           Start-Sleep 2
           $restes = @(Get-Process cmd, python -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) })
           if ($restes.Count) { throw "Processus du moteur restés après la fermeture : $($restes.Count)" }
@@ -213,6 +219,7 @@ jobs:
           if ($LASTEXITCODE -ne 2) { throw "Une mauvaise empreinte aurait dû être refusée (code $LASTEXITCODE)" }
           if (Test-Path seedvc_faux) { throw "Une version refusée a quand même été installée" }
           Write-Host "Seed-VC : bonne empreinte acceptée, mauvaise refusée (chemin avec apostrophe et espace)."
+          exit 0
 
       - name: Deuxième passage (tout doit être sauté, rapide)
         shell: pwsh
