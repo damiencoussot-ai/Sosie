@@ -12,6 +12,8 @@ namespace Sosie
     internal sealed class Moteur
     {
         private Process python;
+        private StreamWriter commandes;
+        private readonly object verrouCommandes = new object();
         private Process installation;
         private readonly object verrouJournal = new object();
         private readonly LinkedList<string> dernieresLignes = new LinkedList<string>();
@@ -21,6 +23,21 @@ namespace Sosie
         public event Action<string> Arrete;
 
         public string Adresse { get; private set; }
+
+        /// <summary>Le moteur a envoyé son état (Mode jeu, voix en direct, liste des voix) : sert au menu de l'icône.</summary>
+        public event Action<EtatMoteur> EtatRecu;
+        public EtatMoteur DernierEtat { get; private set; } = new EtatMoteur();
+
+        /// <summary>Envoie une commande au moteur (« mode_jeu bascule », « couper », « voix Kiki »…).
+        /// Sans effet si le moteur n'est pas en marche.</summary>
+        public void Commande(string ligne)
+        {
+            lock (verrouCommandes)
+            {
+                try { commandes?.WriteLine(ligne.Replace("\r", " ").Replace("\n", " ")); }
+                catch (Exception e) { Journal.Ecrire("Commande au moteur impossible : " + e.Message); }
+            }
+        }
 
         /// <summary>Faut-il (re)lancer l'installation ? Oui si rien n'est installé, si elle n'avait pas tout réussi,
         /// ou si Sosie a été mis à jour depuis (installer.bat ne refait alors que ce qui a changé).</summary>
@@ -151,9 +168,13 @@ namespace Sosie
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                RedirectStandardInput = true,
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
+                StandardInputEncoding = new UTF8Encoding(false),
             };
+            // canal de commande : l'icône à côté de l'horloge pilote le moteur (Mode jeu, voix, couper les sons)
+            psi.Environment["SOSIE_CONTROLE"] = "1";
             // mêmes réglages que lancer.bat : tout reste dans le dossier du moteur
             psi.Environment["HF_HOME"] = Path.Combine(m, "modeles", "hf");
             psi.Environment["TORCH_HOME"] = Path.Combine(m, "modeles", "torch");
@@ -171,9 +192,21 @@ namespace Sosie
             var journal = new StreamWriter(Chemins.JournalMoteur, append: false, new UTF8Encoding(false)) { AutoFlush = true };
             journal.WriteLine($"===== Moteur démarré par Sosie {Base.Version} le {DateTime.Now:yyyy-MM-dd HH:mm:ss}, port {port} =====");
             lock (verrouJournal) dernieresLignes.Clear();
+            var p = new Process { StartInfo = psi, EnableRaisingEvents = true };
             void Recevoir(string ligne)
             {
                 if (ligne == null) return;
+                if (ligne.StartsWith(EtatMoteur.Prefixe, StringComparison.Ordinal))
+                {
+                    // état pour l'icône : ni dans le journal ni à l'écran
+                    var etat = EtatMoteur.Lire(ligne.Substring(EtatMoteur.Prefixe.Length));
+                    if (etat != null && ReferenceEquals(python, p))
+                    {
+                        DernierEtat = etat;
+                        try { EtatRecu?.Invoke(etat); } catch (Exception e) { Journal.Erreur(e); }
+                    }
+                    return;
+                }
                 lock (verrouJournal)
                 {
                     try { journal.WriteLine(ligne); } catch { }
@@ -183,7 +216,6 @@ namespace Sosie
                 try { surLigne?.Invoke(ligne); } catch (Exception e) { Journal.Erreur(e); }
             }
 
-            var p = new Process { StartInfo = psi, EnableRaisingEvents = true };
             p.OutputDataReceived += (s, e) => Recevoir(e.Data);
             p.ErrorDataReceived += (s, e) => Recevoir(e.Data);
             p.Exited += (s, e) =>
@@ -194,9 +226,14 @@ namespace Sosie
             };
             p.Start();
             TacheCommune.Rattacher(p);
+            python = p;
+            lock (verrouCommandes)
+            {
+                commandes = p.StandardInput;
+                commandes.AutoFlush = true;
+            }
             p.BeginOutputReadLine();
             p.BeginErrorReadLine();
-            python = p;
 
             string adresse = $"http://127.0.0.1:{port}/";
             using var http = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(3) };
@@ -249,6 +286,8 @@ namespace Sosie
             }
             var p = python;
             python = null;
+            lock (verrouCommandes) commandes = null;
+            DernierEtat = new EtatMoteur();
             if (p == null) return;
             try { if (!p.HasExited) { p.Kill(entireProcessTree: true); p.WaitForExit(5000); } }
             catch (Exception e) { Journal.Erreur(e); }

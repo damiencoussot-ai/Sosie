@@ -19,10 +19,14 @@ namespace Sosie
         private readonly EventWaitHandle reveil;
         private CancellationTokenSource annulation = new CancellationTokenSource();
         private bool enCours, fermetureConfirmee, reparer;
+        private readonly IconeSosie icone;
+        private bool demarrerCache, dejaDemarre;
+        private string adresseEnAttente;
 
-        public FenetreSosie(EventWaitHandle reveil)
+        public FenetreSosie(EventWaitHandle reveil, bool reduit = false)
         {
             this.reveil = reveil;
+            demarrerCache = reduit;
             Text = "Sosie";
             Icon = Habillage.Icone;
             BackColor = Habillage.Fond;
@@ -87,6 +91,12 @@ namespace Sosie
 
             moteur.Arrete += texte => BeginInvokeSur(() => MoteurArrete(texte));
 
+            // l'icône à côté de l'horloge : Sosie y reste quand on ferme la fenêtre
+            icone = new IconeSosie(moteur);
+            icone.Ouvrir += Ramener;
+            icone.Quitter += QuitterDepuisIcone;
+            DemarrageWindows.Reparer();
+
             // une deuxième ouverture de Sosie ramène cette fenêtre au premier plan
             ThreadPool.RegisterWaitForSingleObject(reveil, (o, t) => BeginInvokeSur(Ramener), null, Timeout.Infinite, false);
         }
@@ -118,12 +128,62 @@ namespace Sosie
             try { if (IsHandleCreated && !IsDisposed) BeginInvoke(a); } catch (Exception e) { Journal.Erreur(e); }
         }
 
-        private void Ramener()
+        private async void Ramener()
         {
-            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-            Show();
-            Activate();
-            BringToFront();
+            try
+            {
+                Show();
+                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                Activate();
+                BringToFront();
+                // lancé avec Windows : la page n'a pas encore été affichée
+                if (adresseEnAttente != null && !enCours)
+                {
+                    string a = adresseEnAttente;
+                    adresseEnAttente = null;
+                    await AfficherInterface(a);
+                }
+            }
+            catch (Exception e) { Journal.Erreur(e); }
+        }
+
+        /// <summary>Lancé avec Windows (--reduit) : pas de fenêtre, seulement l'icône ; le moteur démarre quand même,
+        /// pour que le Mode jeu, les raccourcis et la soundboard soient prêts.</summary>
+        protected override void SetVisibleCore(bool value)
+        {
+            if (demarrerCache)
+            {
+                demarrerCache = false;
+                value = false;
+                if (!IsHandleCreated) CreateHandle();
+                dejaDemarre = true;
+                BeginInvoke(new Action(async () => await Demarrer()));
+            }
+            base.SetVisibleCore(value);
+        }
+
+        private void CacherDansIcone()
+        {
+            Hide();
+            string repere = Path.Combine(Chemins.Donnees, "icone_expliquee.txt");
+            if (File.Exists(repere)) return;
+            icone.Bulle("Sosie continue à côté de l'horloge",
+                "La soundboard et ta voix marchent toujours. Clic droit sur l'icône : Mode jeu, voix en direct, quitter.");
+            try
+            {
+                Directory.CreateDirectory(Chemins.Donnees);
+                File.WriteAllText(repere, DateTime.Now.ToString("s"));
+            }
+            catch (Exception e) { Journal.Erreur(e); }
+        }
+
+        private void QuitterDepuisIcone()
+        {
+            if (moteur.EnMarche &&
+                MessageBox.Show(Visible ? this : null, "Quitter Sosie ? La soundboard, le Mode jeu et la voix en direct s'arrêteront aussi.",
+                    "Quitter Sosie", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            fermetureConfirmee = true;
+            Close();
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -136,6 +196,13 @@ namespace Sosie
         {
             base.OnShown(e);
             PlacerBarre();
+            if (dejaDemarre)
+            {
+                // démarré caché : la fenêtre s'ouvre pour la première fois
+                if (adresseEnAttente != null && !enCours) { string a = adresseEnAttente; adresseEnAttente = null; await AfficherInterface(a); }
+                return;
+            }
+            dejaDemarre = true;
             await Demarrer();
         }
 
@@ -208,6 +275,12 @@ namespace Sosie
 
         private async Task AfficherInterface(string adresse)
         {
+            if (!Visible)
+            {
+                // caché (lancé avec Windows) : la page se chargera à la première ouverture, rien ne tourne pour rien
+                adresseEnAttente = adresse;
+                return;
+            }
             if (web == null)
             {
                 string version;
@@ -323,6 +396,8 @@ namespace Sosie
         private void MoteurArrete(string dernieresLignes)
         {
             if (fermetureConfirmee || IsDisposed) return;
+            adresseEnAttente = null;
+            if (!Visible) Ramener();
             MontrerEcran();
             ecran.Erreur("Le moteur de voix s'est arrêté",
                 "Clique sur Relancer. Si ça recommence, ouvre le journal (moteur.log) et envoie-le.\n\n" + dernieresLignes,
@@ -373,15 +448,20 @@ namespace Sosie
         {
             if (!fermetureConfirmee && e.CloseReason == CloseReason.UserClosing)
             {
-                string question = enCours && ecran.Visible
-                    ? "L'installation est en cours. Si tu fermes, elle reprendra au prochain lancement de Sosie.\n\nFermer quand même ?"
-                    : moteur.EnMarche
-                        ? "Fermer Sosie ? La soundboard et la voix en direct s'arrêteront aussi.\n\nPour les garder pendant que tu joues, réduis la fenêtre au lieu de la fermer."
-                        : null;
-                if (question != null &&
-                    MessageBox.Show(this, question, "Fermer Sosie", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                if (enCours && ecran.Visible)
                 {
+                    if (MessageBox.Show(this, "L'installation est en cours. Si tu fermes, elle reprendra au prochain lancement de Sosie.\n\nFermer quand même ?",
+                            "Fermer Sosie", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                    {
+                        e.Cancel = true;
+                        return;
+                    }
+                }
+                else if (moteur.EnMarche)
+                {
+                    // la croix range Sosie à côté de l'horloge : la soundboard et la voix continuent pendant le jeu
                     e.Cancel = true;
+                    CacherDansIcone();
                     return;
                 }
             }
@@ -389,6 +469,18 @@ namespace Sosie
             try { annulation.Cancel(); } catch { }
             moteur.Arreter();
             base.OnFormClosing(e);
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            icone.Dispose();
+            base.OnFormClosed(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) icone?.Dispose();
+            base.Dispose(disposing);
         }
     }
 }

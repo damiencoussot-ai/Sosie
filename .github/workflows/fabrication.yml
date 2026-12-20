@@ -288,6 +288,14 @@ jobs:
           if (-not $ok) { throw "L'interface n'a pas répondu" }
           Write-Host "Interface de Sosie : réponse 200"
 
+      - name: "Icône à côté de l'horloge : canal de commande du moteur"
+        shell: pwsh
+        run: |
+          $env:HF_HOME = "$PWD\modeles\hf"; $env:TORCH_HOME = "$PWD\modeles\torch"
+          $env:TEMP = "$PWD\temp"; $env:TMP = "$PWD\temp"; $env:GRADIO_TEMP_DIR = "$PWD\temp\gradio"
+          env\Scripts\python.exe essais\controle_icone.py
+          if ($LASTEXITCODE -ne 0) { throw "Canal de commande en échec" }
+
       - name: Journaux
         if: always()
         uses: actions/upload-artifact@v4

@@ -41,6 +41,15 @@ En cas de problème : onglet ❔ Aide → « Préparer le rapport » → copie-l
 14j. Un replay où quelqu'un dit un mot précis : on le retrouve en tapant ce mot ? ___
 14k. ctrl+alt+e, parle 20 s, ferme Sosie sans arrêter : au relancement, l'enregistrement « ♻️ Récupéré » est là ? ___
 
+## D quater. Nouveautés 1.3
+14l. 🎮 Mode jeu en haut : son en jeu, micro, dernière voix en direct, replays et taper pour parler s'allument d'un coup ? Rappuyer : sons coupés et vraie voix toujours transmise ? ___
+14m. En plein jeu, ctrl+alt+j allume puis éteint le Mode jeu sans quitter le jeu ? ___
+14n. La croix range Sosie à côté de l'horloge (bulle la première fois), la soundboard marche toujours ? Clic droit : Mode jeu, voix en direct, couper, quitter fonctionnent ? ___
+14o. « Démarrer avec Windows » coché, redémarre le PC : Sosie est à côté de l'horloge sans fenêtre, ctrl+alt+j marche, la fenêtre s'ouvre d'un clic ? ___
+14p. En appel Discord, « 🎧 Écouter Discord 1 minute » : le compte à rebours s'affiche, puis l'analyse démarre seule et propose la voix du pote ? ___
+14q. Premier lancement (supprime « assistant_fini » dans reglages.json) : les 3 écrans s'enchaînent, « Retour » et « Passer » marchent, le schéma Discord s'affiche ? ___
+14r. Mode Simple : options avancées cachées ; Expert : elles reviennent, et le choix est gardé au prochain lancement ? ___
+
 ## E. Récupération
 17. Ferme Sosie pendant la voix en direct : le micro est-il libéré tout de suite ? Relance : tout redémarre ? ___
 

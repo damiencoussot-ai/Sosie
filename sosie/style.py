@@ -154,6 +154,14 @@ button.pad:active {{ transform: scale(.97); background: linear-gradient(90deg, {
 ::-webkit-scrollbar-track {{ background: transparent; }}
 
 @media (prefers-reduced-motion: reduce) {{ *, *::before, *::after {{ animation: none !important; transition: none !important; }} }}
+
+/* Assistant du premier lancement */
+.sosie-assistant {{ border: 1px solid rgba(34,211,238,.45) !important; border-radius: 16px !important;
+  background: linear-gradient(135deg, rgba(34,211,238,.08), rgba(168,85,247,.06)) !important; padding: 16px !important; }}
+.sosie-ok, .sosie-attention {{ padding: 12px 16px; border-radius: 12px; line-height: 1.6; }}
+.sosie-ok {{ background: rgba(34,197,94,.10); border: 1px solid rgba(34,197,94,.4); }}
+.sosie-attention {{ background: rgba(251,191,36,.08); border: 1px solid rgba(251,191,36,.4); }}
+.sosie-attention ol {{ margin: 8px 0 8px 20px; }}
 """
 
 # En-tête : logo onde sonore + nom + état de la machine

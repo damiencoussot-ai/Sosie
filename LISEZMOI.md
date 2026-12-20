@@ -42,6 +42,14 @@ Pour les curieux : le moteur se trouve dans `%LOCALAPPDATA%\Programs\Sosie\moteu
 - **Onglet 🎮 En jeu rangé en sous-onglets** : Soundboard, Voix en direct, Taper pour parler, Enregistrer, Réglages. En haut, une seule rangée : son en jeu, ton micro, couper les sons.
 - **Plus fluide** : l'interface ne se redessine que si quelque chose change ; les modèles se chargent en arrière-plan au démarrage, le premier « Générer » est immédiat.
 
+## Nouveautés 1.3 : encore plus simple
+
+- **🎮 Mode jeu** (gros bouton en haut, ou **ctrl+alt+j** même en plein jeu) : un geste et tout est prêt. Son en jeu, ta voix qui passe, ta dernière voix en direct, les replays et « taper pour parler ». Rappuie pour l'arrêter : les sons se coupent, ta vraie voix continue de passer.
+- **Sosie à côté de l'horloge** : la croix de la fenêtre ne ferme plus Sosie, elle le range à côté de l'horloge. La soundboard et ta voix continuent pendant que tu joues. Clic droit sur l'icône : Mode jeu, voix en direct (choisir une voix ou revenir à ta vraie voix), couper les sons, **démarrer avec Windows**, quitter.
+- **🎧 La voix d'un pote sur Discord en un bouton** (onglet 🎤 Voix) : pendant un appel, avec son accord, Sosie écoute une minute pendant qu'il parle, puis analyse tout seul. Il ne reste qu'à choisir sa voix, son prénom et son accord.
+- **Assistant du premier lancement** : 3 écrans (le micro virtuel VB-Cable, ta première voix, le réglage de Discord avec un schéma).
+- **Mode 😊 Simple / 🛠️ Expert** (en haut à droite) : en simple, seulement l'essentiel ; en expert, tous les réglages (latence, seuils, périphériques, puissance…).
+
 ## Les 4 onglets
 
 1. **Ajouter une voix** : dépose des vidéos ou des audios (une partie de Call of Duty, des vocaux Discord…), ou enregistre directement le son du PC ou un micro. Clique sur Analyser : Sosie isole la voix, écarte les cris et le bruit, puis sépare les personnes. Écoute les aperçus, coche ton ami, confirme son accord, et c'est terminé. Tu peux compléter une voix plus tard avec d'autres fichiers.

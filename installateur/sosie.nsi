@@ -148,6 +148,7 @@ Section "Uninstall"
   Delete "$INSTDIR\Desinstaller.exe"
   DeleteRegKey HKCU "${CLE_DESINSTALLATION}"
   DeleteRegKey HKCU "Software\Sosie"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Sosie"
   RMDir /r "$LOCALAPPDATA\Sosie\webview"
   RMDir "$LOCALAPPDATA\Sosie"
 

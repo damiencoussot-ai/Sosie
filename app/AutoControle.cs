@@ -64,6 +64,24 @@ namespace Sosie
             }
             catch (Exception e) { Verifier(false, "fenêtre principale : " + e); }
 
+            // état envoyé par le moteur pour l'icône à côté de l'horloge
+            var etat = EtatMoteur.Lire("{\"mode_jeu\":true,\"son\":true,\"voix_direct\":\"Kiki\",\"voix_en_cours\":\"\","
+                                        + "\"voix\":[\"Kiki\",\"Essai - Grave\",\"\"],\"raccourci\":\"ctrl+alt+j\",\"message\":\"é\"}");
+            Verifier(etat != null && etat.ModeJeu && etat.Son && etat.VoixDirect == "Kiki" && etat.Voix.Count == 2
+                     && etat.Raccourci == "ctrl+alt+j" && etat.Message == "é", "lecture de l'état du moteur");
+            Verifier(EtatMoteur.Lire("pas du json") == null && EtatMoteur.Lire("{}") is { ModeJeu: false, Voix.Count: 0 },
+                     "état du moteur illisible ignoré");
+            try
+            {
+                bool avant = DemarrageWindows.Actif;
+                DemarrageWindows.Regler(true);
+                bool active = DemarrageWindows.Actif;
+                DemarrageWindows.Regler(false);
+                Verifier(active && !DemarrageWindows.Actif, "démarrage avec Windows : activer puis désactiver");
+                if (avant) DemarrageWindows.Regler(true);
+            }
+            catch (Exception e) { Verifier(false, "démarrage avec Windows : " + e.Message); }
+
             Verifier(MiseAJour.PlusRecente("1.10.0", "1.9.2") && !MiseAJour.PlusRecente(Base.Version, Base.Version)
                      && !MiseAJour.PlusRecente("1.0.9", "1.1.0"), "comparaison des versions");
             try
