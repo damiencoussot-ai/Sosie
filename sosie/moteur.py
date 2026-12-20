@@ -37,6 +37,8 @@ DOSSIER_VOIX = RACINE / "voix"
 DOSSIER_PADS = RACINE / "pads"
 FICHIER_CONFIG = RACINE / "config.json"
 PYTHON_ISOLATION = RACINE / "env_isolation" / "Scripts" / "python.exe"
+# présent si la carte graphique s'est figée pendant une isolation : le processeur est alors utilisé
+ISOLATION_CPU_FORCEE = RACINE / "isolation_processeur.txt"
 
 SR_SOURCE = 44100          # qualité de stockage des extraits (aussi pour RVC)
 SR_SORTIE = 44100          # qualité des sons de la soundboard
@@ -86,10 +88,10 @@ def _slug(texte: str, n: int = 40) -> str:
     return "-".join(mots(texte))[:n].strip("-") or "son"
 
 
-def _executer(cmd: list[str], delai: float = 900, **kw) -> subprocess.CompletedProcess:
+def _executer(cmd: list[str], delai: float = 900, env_sup: dict | None = None, **kw) -> subprocess.CompletedProcess:
     """Lance un programme sans planter sur un accent, et sans jamais bloquer
     Sosie : au-delà du délai, le programme est arrêté et l'étape échoue proprement."""
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", **(env_sup or {})}
     try:
         return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                               errors="replace", env=env, timeout=delai, **kw)
@@ -143,11 +145,14 @@ def convertir(fichier: str, dossier: Path) -> Path:
 
 
 def _executer_suivi(cmd: list[str], delai: float, durees: list[float], progression,
+                    bloque_apres: float | None = None, env_sup: dict | None = None,
                     **kw) -> subprocess.CompletedProcess:
     """Comme _executer, mais lit les lignes « PROGRES fait total » d'isoler.py pour faire avancer la barre
-    en continu : entre deux lignes, l'avancement est estimé au temps passé, d'après la vitesse mesurée."""
+    en continu : entre deux lignes, l'avancement est estimé au temps passé, d'après la vitesse mesurée.
+    bloque_apres : si l'avancement ne bouge plus pendant ce temps (pilote de carte graphique figé),
+    le programme est arrêté et le code 125 renvoyé, pour un nouvel essai sur le processeur."""
     import queue as _queue
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", **(env_sup or {})}
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
                          errors="replace", env=env, **kw)
     lignes: _queue.Queue = _queue.Queue()
@@ -165,6 +170,7 @@ def _executer_suivi(cmd: list[str], delai: float, durees: list[float], progressi
     n_fichiers = max(1, len(durees))
     poids = [d / max(1e-6, sum(durees)) for d in durees] or [1.0]   # un fichier long compte plus
     fait, total, debut_travail = 0, 0, time.time()
+    derniere_avancee = time.time()
     sur_carte = None
     while True:
         try:
@@ -172,16 +178,21 @@ def _executer_suivi(cmd: list[str], delai: float, durees: list[float], progressi
             if l.startswith("PROGRES"):
                 morceaux = l.split()
                 fait, total = int(morceaux[1]), int(morceaux[2])
-                debut_travail = time.time()
+                debut_travail = derniere_avancee = time.time()
             elif "calcul sur :" in l:
                 sur_carte = "carte graphique" in l
         except _queue.Empty:
             pass
         if p.poll() is not None and lignes.empty():
             break
+        if bloque_apres and time.time() - derniere_avancee > bloque_apres:
+            p.kill()
+            log.error(f"isolation figée depuis {bloque_apres:.0f} s (carte graphique ?) : "
+                      + "".join(erreurs)[-600:].replace("\n", " | "))
+            return subprocess.CompletedProcess(cmd, 125, "".join(sortie), "".join(erreurs))
         if time.time() - debut > delai:
             p.kill()
-            log.error(f"délai dépassé ({delai:.0f} s) : isolation")
+            log.error(f"délai dépassé ({delai:.0f} s) : isolation : " + "".join(erreurs)[-600:].replace("\n", " | "))
             return subprocess.CompletedProcess(cmd, 124, "".join(sortie), f"Délai dépassé ({delai:.0f} s)")
         if total:
             # part déjà faite (pondérée par la durée des fichiers) + estimation du travail en cours
@@ -217,10 +228,23 @@ def isoler(wavs: list[Path], dossier: Path, progression=None) -> list[tuple[Path
     durees = [sf.info(str(w)).duration for w in wavs]
     duree = sum(durees)
     cmd = [str(PYTHON_ISOLATION), str(RACINE / "isoler.py"), str(dossier), *map(str, wavs)]
+    # Carte graphique (DirectML) d'abord, sauf si elle s'est déjà figée sur ce PC. Un pilote qui se fige
+    # ne lève aucune erreur : on surveille l'avancement, et sans nouvelle on repart sur le processeur.
+    cpu = {"SOSIE_ISOLATION_CPU": "1"}
+    carte_ok = not ISOLATION_CPU_FORCEE.exists()
     if progression:
-        r = _executer_suivi(cmd, max(1800, 6 * duree), durees, progression, cwd=RACINE)
+        r = _executer_suivi(cmd, max(1800, 6 * duree), durees, progression, cwd=RACINE,
+                            bloque_apres=(240 + 3 * max(durees)) if carte_ok else None,
+                            env_sup=None if carte_ok else cpu)
+        if r.returncode == 125:
+            ISOLATION_CPU_FORCEE.write_text("La carte graphique s'est figée pendant l'isolation : "
+                                            "processeur utilisé désormais.\n", encoding="utf-8")
+            log.warning("isolation : la carte graphique ne répond pas, nouvel essai sur le processeur "
+                        "(retenu pour les prochaines fois)")
+            progression(0.0, "La carte graphique ne répond pas : je recommence sur le processeur")
+            r = _executer_suivi(cmd, max(1800, 6 * duree), durees, progression, cwd=RACINE, env_sup=cpu)
     else:
-        r = _executer(cmd, delai=max(1800, 6 * duree), cwd=RACINE)
+        r = _executer(cmd, delai=max(1800, 6 * duree), cwd=RACINE, env_sup=None if carte_ok else cpu)
     if r.returncode == 124:
         raise ValueError(f"L'isolation de la voix a pris trop de temps ({duree/60:.0f} min de son). "
                          "Découpe la vidéo en morceaux de 10 à 20 minutes, ou décoche « Retirer le son du jeu ».")

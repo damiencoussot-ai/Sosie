@@ -50,6 +50,10 @@ Pour les curieux : le moteur se trouve dans `%LOCALAPPDATA%\Programs\Sosie\moteu
 - **Assistant du premier lancement** : 3 écrans (le micro virtuel VB-Cable, ta première voix, le réglage de Discord avec un schéma).
 - **Mode 😊 Simple / 🛠️ Expert** (en haut à droite) : en simple, seulement l'essentiel ; en expert, tous les réglages (latence, seuils, périphériques, puissance…).
 
+## Nouveautés 1.3.3
+
+- **Correctif : l'analyse restait bloquée 30 minutes** sur certaines cartes graphiques (isolation de la voix figée dans le pilote). Sosie surveille maintenant l'avancement : si la carte ne répond plus, il recommence tout seul sur le processeur et s'en souvient pour les fois suivantes (fichier moteur\isolation_processeur.txt : supprime-le pour réessayer la carte, par exemple après une mise à jour du pilote).
+
 ## Nouveautés 1.3.2
 
 - **Barre d'avancement claire** pour l'analyse d'une voix, d'une vidéo, le changement de voix et les voix d'essai : grande barre, pourcentage fait, **pourcentage restant** et **heure de fin estimée** pour toute l'opération (« reste 47 % · fini dans environ 3 min (vers 17 h 42) »). La barre ne recule jamais.
