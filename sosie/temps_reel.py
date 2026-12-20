@@ -119,6 +119,7 @@ class TempsReel:
         self.lignes: list[str] = []
         self.profil = ""
         self.moteur = ""
+        self.alerte = ""
 
     @property
     def actif(self) -> bool:
@@ -195,6 +196,11 @@ class TempsReel:
                     del self.lignes[:-200]          # garde seulement les dernières lignes
                     if ligne.startswith("ERREUR") or "Error" in ligne:
                         log.error("temps réel : " + ligne)
+                    elif ligne.startswith("ALERTE micro_sature"):
+                        self.alerte = ("⚠️ Ton micro sature (il arrive trop fort) : baisse son gain à la source "
+                                       "(application de la GoXLR, ou Windows → Son → micro → Niveaux). "
+                                       "Une voix qui entre saturée ressort saturée.")
+                        log.warning("voix en direct : micro saturé à l'entrée")
                     elif ligne.startswith("PRET"):
                         log.info(f"voix en direct « {profil} » : {ligne}")
         threading.Thread(target=lire, daemon=True).start()

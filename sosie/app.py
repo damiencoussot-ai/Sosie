@@ -815,6 +815,9 @@ def ui_surveiller_direct():
         log.error(f"voix en direct arrêtée toute seule : {derniere}")
         return (f"⚠️ La voix en direct s'est arrêtée toute seule ({derniere}). Ta vraie voix repasse.",
                 _statut_brut())
+    if voix_direct.actif and voix_direct.alerte:
+        alerte, voix_direct.alerte = voix_direct.alerte, ""
+        return alerte, _statut_brut()
     return gr.update(), _statut_brut()
 
 

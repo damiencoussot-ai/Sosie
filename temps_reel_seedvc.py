@@ -137,6 +137,45 @@ class Antibruit:
         return tout[:n]
 
 
+class Niveau:
+    """Volume de la voix transformée : le modèle sort parfois trop fort (crêtes au-delà de 1, donc
+    écrêtées par Windows : son saturé). Ramène la voix à un niveau régulier (≈ -18 dB) et garantit
+    qu'aucune crête ne dépasse 0,89, avec des transitions douces (pas de pompage ni de clic)."""
+
+    def __init__(self, cible_rms: float = 0.12, plafond: float = 0.89):
+        self.cible, self.plafond = cible_rms, plafond
+        self.gain = 1.0
+        self.ecretes = 0                     # blocs du micro saturés (pour prévenir l'utilisateur)
+
+    def traiter(self, x: np.ndarray, voix: bool = True) -> np.ndarray:
+        x = np.asarray(x, dtype=np.float32)
+        if not len(x):
+            return x
+        rms = float(np.sqrt(np.mean(x ** 2)))
+        voulu = self.gain
+        if voix and rms > 0.003:                     # on ne remonte jamais le silence ou le souffle
+            voulu = float(np.clip(self.cible / rms, 0.1, 2.0))
+            # descend vite (protège), remonte lentement (pas de pompage)
+            voulu = self.gain + (0.6 if voulu < self.gain else 0.08) * (voulu - self.gain)
+        crete = float(np.max(np.abs(x)))
+        if crete * voulu > self.plafond:
+            voulu = self.plafond / crete
+        depart = min(self.gain, self.plafond / crete) if crete > 0 else self.gain   # la rampe aussi reste sous le plafond
+        rampe = np.linspace(depart, voulu, len(x), dtype=np.float32)
+        self.gain = voulu
+        y = x * rampe
+        # sécurité ultime : courbe douce au lieu d'un écrêtage dur
+        return np.where(np.abs(y) > 0.8, np.sign(y) * (0.8 + 0.2 * np.tanh((np.abs(y) - 0.8) / 0.2)), y)
+
+    def micro_sature(self, bloc: np.ndarray) -> bool:
+        """Vrai si le micro lui-même arrive écrêté (gain d'entrée trop fort : à baisser à la source)."""
+        if np.mean(np.abs(bloc) > 0.98) > 0.002:
+            self.ecretes += 1
+        else:
+            self.ecretes = max(0, self.ecretes - 1)
+        return self.ecretes >= 8
+
+
 class Convertisseur:
     """Découpage en blocs, contexte, raccord SOLA : portage en numpy de la
     boucle temps réel de Seed-VC (start_vc / audio_callback)."""
@@ -344,6 +383,9 @@ def main():
     force = str(cfg.get("antibruit", "doux"))
     antibruit = Antibruit(sr, force) if force in ("doux", "fort") else None
 
+    niveau = Niveau()
+    alerte = {"micro": 0.0}
+
     def travail():
         avant = transformer.is_set()
         while not arret.is_set():
@@ -352,10 +394,14 @@ def main():
             except queue.Empty:
                 continue
             maintenant_transforme = transformer.is_set()
+            if niveau.micro_sature(bloc) and time.time() - alerte["micro"] > 30:
+                alerte["micro"] = time.time()
+                print("ALERTE micro_sature", flush=True)
             try:
                 if antibruit is not None:
                     bloc = antibruit.traiter(bloc)
                 sortie = conv.traiter(bloc, transformer=maintenant_transforme)
+                sortie = niveau.traiter(sortie, voix=maintenant_transforme)
                 if maintenant_transforme != avant:      # bascule : petit fondu, pas de clic
                     sortie[:len(fondu)] *= fondu[:len(sortie)]
                 avant = maintenant_transforme

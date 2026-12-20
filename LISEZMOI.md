@@ -50,6 +50,11 @@ Pour les curieux : le moteur se trouve dans `%LOCALAPPDATA%\Programs\Sosie\moteu
 - **Assistant du premier lancement** : 3 écrans (le micro virtuel VB-Cable, ta première voix, le réglage de Discord avec un schéma).
 - **Mode 😊 Simple / 🛠️ Expert** (en haut à droite) : en simple, seulement l'essentiel ; en expert, tous les réglages (latence, seuils, périphériques, puissance…).
 
+## Nouveautés 1.3.7
+
+- **Fini la voix en direct saturée** : le modèle sortait parfois trop fort, et Windows écrêtait le son. Sosie règle maintenant le volume de la voix transformée tout seul (niveau régulier, aucune crête au-delà du maximum, transitions douces).
+- Si c'est ton micro qui arrive déjà saturé (gain trop fort, par exemple sur la GoXLR), Sosie te prévient sous « Voix en direct » : il faut alors baisser le gain à la source.
+
 ## Nouveautés 1.3.6
 
 - **Voix en direct plus ressemblante** : Sosie lui donne maintenant jusqu'à 15 s des meilleurs passages de la voix (silences retirés, volume égalisé), au lieu de 5 s d'un seul passage. Sur une carte puissante, c'est l'extrait de 15 s qui est gardé ; sinon il est raccourci tout seul pour éviter les coupures.
