@@ -50,6 +50,11 @@ Pour les curieux : le moteur se trouve dans `%LOCALAPPDATA%\Programs\Sosie\moteu
 - **Assistant du premier lancement** : 3 écrans (le micro virtuel VB-Cable, ta première voix, le réglage de Discord avec un schéma).
 - **Mode 😊 Simple / 🛠️ Expert** (en haut à droite) : en simple, seulement l'essentiel ; en expert, tous les réglages (latence, seuils, périphériques, puissance…).
 
+## Nouveautés 1.3.4
+
+- L'isolation figée est détectée plus vite (environ 2 min 30 au lieu de 4 à 5 min), aussi sur le processeur. Si elle se fige partout, l'analyse continue sans elle au lieu d'attendre 30 min, et les analyses suivantes sautent directement cette étape (jusqu'à la prochaine version de Sosie, qui réessaie).
+- En cas de blocage, le journal indique l'endroit exact où l'isolation s'est figée : envoie le rapport d'erreur.
+
 ## Nouveautés 1.3.3
 
 - **Correctif : l'analyse restait bloquée 30 minutes** sur certaines cartes graphiques (isolation de la voix figée dans le pilote). Sosie surveille maintenant l'avancement : si la carte ne répond plus, il recommence tout seul sur le processeur et s'en souvient pour les fois suivantes (fichier moteur\isolation_processeur.txt : supprime-le pour réessayer la carte, par exemple après une mise à jour du pilote).

@@ -29,7 +29,7 @@ import pyloudnorm
 import soundfile as sf
 import torch
 
-from .journal import filigrane, log, noter_generation
+from .journal import VERSION as VERSION_REPERE, filigrane, log, noter_generation
 from .texte_fr import decouper_phrases, mots, normaliser
 
 RACINE = Path(__file__).resolve().parent.parent
@@ -39,6 +39,28 @@ FICHIER_CONFIG = RACINE / "config.json"
 PYTHON_ISOLATION = RACINE / "env_isolation" / "Scripts" / "python.exe"
 # présent si la carte graphique s'est figée pendant une isolation : le processeur est alors utilisé
 ISOLATION_CPU_FORCEE = RACINE / "isolation_processeur.txt"
+# présent si l'isolation se fige même sur le processeur : l'analyse se fait sans elle, tout de suite
+ISOLATION_EN_PANNE = RACINE / "isolation_en_panne.txt"
+
+
+class IsolationImpossible(Exception):
+    """L'isolation ne répond pas sur ce PC : l'analyse continue sans elle."""
+
+
+def _repere_valable(repere: Path) -> bool:
+    """Un repère « carte figée » ou « isolation en panne » ne vaut que pour la version qui l'a écrit :
+    après une mise à jour de Sosie (qui peut corriger la cause), on réessaie."""
+    try:
+        return repere.exists() and repere.read_text(encoding="utf-8").startswith(f"[{VERSION_REPERE}]")
+    except OSError:
+        return False
+
+
+def _poser_repere(repere: Path, texte: str):
+    try:
+        repere.write_text(f"[{VERSION_REPERE}] {texte}\n", encoding="utf-8")
+    except OSError as e:
+        log.warning(f"repère {repere.name} non écrit : {e}")
 
 SR_SOURCE = 44100          # qualité de stockage des extraits (aussi pour RVC)
 SR_SORTIE = 44100          # qualité des sons de la soundboard
@@ -187,8 +209,8 @@ def _executer_suivi(cmd: list[str], delai: float, durees: list[float], progressi
             break
         if bloque_apres and time.time() - derniere_avancee > bloque_apres:
             p.kill()
-            log.error(f"isolation figée depuis {bloque_apres:.0f} s (carte graphique ?) : "
-                      + "".join(erreurs)[-600:].replace("\n", " | "))
+            # les dernières lignes contiennent l'endroit exact où Python est bloqué (faulthandler)
+            log.error(f"isolation figée depuis {bloque_apres:.0f} s :\n" + "".join(erreurs)[-2500:])
             return subprocess.CompletedProcess(cmd, 125, "".join(sortie), "".join(erreurs))
         if time.time() - debut > delai:
             p.kill()
@@ -231,18 +253,25 @@ def isoler(wavs: list[Path], dossier: Path, progression=None) -> list[tuple[Path
     # Carte graphique (DirectML) d'abord, sauf si elle s'est déjà figée sur ce PC. Un pilote qui se fige
     # ne lève aucune erreur : on surveille l'avancement, et sans nouvelle on repart sur le processeur.
     cpu = {"SOSIE_ISOLATION_CPU": "1"}
-    carte_ok = not ISOLATION_CPU_FORCEE.exists()
+    if _repere_valable(ISOLATION_EN_PANNE):
+        raise IsolationImpossible("déjà en panne sur ce PC")
+    carte_ok = not _repere_valable(ISOLATION_CPU_FORCEE)
     if progression:
+        # sans avancement pendant ce temps, l'isolation est considérée comme figée
         r = _executer_suivi(cmd, max(1800, 6 * duree), durees, progression, cwd=RACINE,
-                            bloque_apres=(240 + 3 * max(durees)) if carte_ok else None,
+                            bloque_apres=(150 + 2 * max(durees)) if carte_ok else (300 + 4 * max(durees)),
                             env_sup=None if carte_ok else cpu)
-        if r.returncode == 125:
-            ISOLATION_CPU_FORCEE.write_text("La carte graphique s'est figée pendant l'isolation : "
-                                            "processeur utilisé désormais.\n", encoding="utf-8")
+        if r.returncode == 125 and carte_ok:
+            _poser_repere(ISOLATION_CPU_FORCEE, "La carte graphique s'est figée pendant l'isolation : processeur.")
             log.warning("isolation : la carte graphique ne répond pas, nouvel essai sur le processeur "
-                        "(retenu pour les prochaines fois)")
+                        "(retenu jusqu'à la prochaine version)")
             progression(0.0, "La carte graphique ne répond pas : je recommence sur le processeur")
-            r = _executer_suivi(cmd, max(1800, 6 * duree), durees, progression, cwd=RACINE, env_sup=cpu)
+            r = _executer_suivi(cmd, max(1800, 6 * duree), durees, progression, cwd=RACINE, env_sup=cpu,
+                                bloque_apres=300 + 4 * max(durees))
+        if r.returncode == 125:
+            _poser_repere(ISOLATION_EN_PANNE, "L'isolation se fige aussi sur le processeur : analyse sans elle.")
+            log.error("isolation figée aussi sur le processeur : analyses sans isolation jusqu'à la prochaine version")
+            raise IsolationImpossible("figée sur la carte graphique et sur le processeur")
     else:
         r = _executer(cmd, delai=max(1800, 6 * duree), cwd=RACINE, env_sup=None if carte_ok else cpu)
     if r.returncode == 124:
@@ -610,9 +639,14 @@ class Moteur:
         if isoler_voix:
             if isolation_disponible():
                 avance(0.1, "Isolation de la voix (son du jeu, musique, bruits)… peut prendre plusieurs minutes")
-                wavs = [v for v, _ in isoler(wavs, travail / "isoles",
-                                             lambda x, msg: avance(0.1 + 0.35 * x, msg))]
-                rapport.append("Voix isolée du jeu, de la musique et des bruits.")
+                try:
+                    wavs = [v for v, _ in isoler(wavs, travail / "isoles",
+                                                 lambda x, msg: avance(0.1 + 0.35 * x, msg))]
+                    rapport.append("Voix isolée du jeu, de la musique et des bruits.")
+                except IsolationImpossible:
+                    rapport.append("⚠️ L'isolation de la voix ne répond pas sur ce PC : analyse faite sans elle "
+                                   "(les passages avec beaucoup de son de jeu seront écartés). "
+                                   "Envoie le rapport d'erreur (❔ Aide) pour qu'elle soit corrigée.")
             else:
                 rapport.append("⚠️ Module d'isolation non installé (installer.bat) : fichiers utilisés tels quels.")
 
@@ -1122,7 +1156,10 @@ class Moteur:
         fond = None
         if isolation_disponible():
             avance(0.08, "Séparation de la voix et du fond…")
-            wav, fond = isoler([wav], travail / "isole", lambda x, msg: avance(0.08 + 0.32 * x, msg))[0]
+            try:
+                wav, fond = isoler([wav], travail / "isole", lambda x, msg: avance(0.08 + 0.32 * x, msg))[0]
+            except IsolationImpossible:
+                log.warning("changement de voix sans isolation (elle ne répond pas sur ce PC)")
         voix, _ = librosa.load(wav, sr=SR_SOURCE, mono=True)
         sortie = np.zeros_like(voix)
 

@@ -8,11 +8,17 @@ Usage : python isoler.py <dossier_sortie> <fichier1> [<fichier2> ...]
 La dernière ligne affichée est un JSON
 {fichier_source: {"voix": voix_propre, "fond": musique_et_jeu_sans_voix}}.
 """
+import faulthandler
 import json
 import logging
 import os
 import sys
 from pathlib import Path
+
+# Si l'isolation se fige (pilote de carte graphique, chargement d'une bibliothèque…), Python écrit
+# toutes les 40 s où il est bloqué : Sosie le garde dans son journal pour qu'on voie la cause.
+faulthandler.dump_traceback_later(40, repeat=True, file=sys.stderr)
+print("[isolation] démarrage", file=sys.stderr, flush=True)
 
 RACINE = Path(__file__).resolve().parent
 
@@ -23,6 +29,8 @@ if (_OUTILS / "ffmpeg.exe").exists() or (_OUTILS / "ffmpeg").exists():
     os.environ["PATH"] = str(_OUTILS) + os.pathsep + os.environ.get("PATH", "")
 
 from audio_separator.separator import Separator  # noqa: E402  (après le réglage du PATH)
+
+print("[isolation] modules chargés", file=sys.stderr, flush=True)
 
 # Étape 1 : la voix contre tout le reste (musique, son du jeu).
 # Étape 2 : nettoyage des bruits restants sur la voix extraite.
@@ -93,7 +101,8 @@ def main():
     fond = {}
 
     carte = _carte_graphique()
-    print(f"[isolation] calcul sur : {'carte graphique (DirectML)' if carte else 'processeur'}", file=sys.stderr)
+    print(f"[isolation] calcul sur : {'carte graphique (DirectML)' if carte else 'processeur'}", file=sys.stderr,
+          flush=True)
     total = len(ETAPES) * len(sources)
     fait = 0
     for n, (modele, marque) in enumerate(ETAPES):
