@@ -701,9 +701,14 @@ def ui_voix_direct(profil, micro, cable, casque, latence, mode_ptt, touche_ptt, 
                 sauver_reglages({**reglages(), "ma_hauteur_hz": round(ma_hauteur, 1)})
         demi_tons = demi_tons_auto(profil, ma_hauteur)
         moteur.liberer_gpu()   # PC moyen ou léger : la mémoire graphique va à la voix en direct
+        r = reglages()
+        # « M'entendre dans le casque » : le retour arrive avec le décalage de la transformation (écho).
+        # Coupé : aucun flux vers le casque n'est ouvert. Le volume se règle pendant la voix.
+        retour = Soundboard.nom(casque) if r.get("ecoute_direct", True) else None
         for etat in voix_direct.demarrer(profil, usage, Soundboard.nom(micro), Soundboard.nom(cable),
-                                         Soundboard.nom(casque), int(demi_tons), int(latence), ptt=ptt,
-                                         antibruit=ANTIBRUIT.get(antibruit, "doux")):
+                                         retour, int(demi_tons), int(latence), ptt=ptt,
+                                         antibruit=ANTIBRUIT.get(antibruit, "doux"),
+                                         volume_ecoute=float(r.get("volume_ecoute_direct", 0.6))):
             yield etat
         if voix_direct.actif:
             # retenue pour le Mode jeu et le menu de l'icône : « reprendre la même voix » en un clic
@@ -714,6 +719,22 @@ def ui_voix_direct(profil, micro, cable, casque, latence, mode_ptt, touche_ptt, 
                    "Le reste du temps, tes potes entendent ta vraie voix.")
     except Exception as e:
         raise _erreur(e)
+
+
+def ui_ecoute_direct(entendre: bool, volume: float) -> str:
+    """Change le retour de ta voix transformée dans le casque, si possible sans couper la voix."""
+    avant = reglages().get("ecoute_direct", True)
+    sauver_reglages({**reglages(), "ecoute_direct": bool(entendre), "volume_ecoute_direct": round(float(volume), 2)})
+    if not voix_direct.actif:
+        return ""
+    if bool(entendre) != avant:
+        # ouvrir ou fermer le flux vers le casque demande de relancer la voix
+        return "↻ Pris en compte au prochain « 🟢 Activer » (arrête puis réactive la voix en direct)."
+    if not entendre:
+        return ""
+    if voix_direct.regler_ecoute(volume):
+        return f"🎧 Volume du retour : {int(round(volume * 100))} %"
+    return "↻ Ce moteur de voix prend le nouveau volume au prochain « 🟢 Activer »."
 
 
 def ui_voix_direct_stop():
@@ -1564,6 +1585,15 @@ with gr.Blocks(title="Sosie") as app:
                                                     label="Touche à maintenir (ex. v, f8, alt, souris4)")
                         antibruit = gr.Radio(list(ANTIBRUIT), value=reglages().get("antibruit", "Doux (conseillé)"),
                                              label="Antibruit du micro (ventilo, souffle, clavier) : agit avant la transformation")
+                        with gr.Row(equal_height=True):
+                            ecoute_direct = gr.Checkbox(value=reglages().get("ecoute_direct", True), scale=2,
+                                                        label="🎧 M'entendre dans le casque",
+                                                        info="Tu entends ce que tes potes entendent, avec un petit "
+                                                             "décalage (≈ 0,3 s) : ça fait un écho. Décoche si ça te gêne. "
+                                                             "Tes potes, eux, n'entendent jamais d'écho.")
+                            volume_ecoute_direct = gr.Slider(0, 1.5, value=reglages().get("volume_ecoute_direct", 0.6),
+                                                             step=0.05, scale=2, label="Volume du retour")
+                        msg_ecoute_direct = gr.Markdown()
                         etat_vd = gr.Markdown()
                     if not direct_disponible():
                         gr.Markdown("🎭 *La voix en direct a besoin d'une carte graphique NVIDIA ou AMD : relance installer.bat "
@@ -1739,6 +1769,8 @@ with gr.Blocks(title="Sosie") as app:
                                         mode_ptt, touche_ptt, antibruit],
                        etat_vd).then(_statut_html, None, statut)
     bouton_vd_off.click(ui_voix_direct_stop, None, etat_vd).then(_statut_html, None, statut)
+    ecoute_direct.change(ui_ecoute_direct, [ecoute_direct, volume_ecoute_direct], msg_ecoute_direct)
+    volume_ecoute_direct.release(ui_ecoute_direct, [ecoute_direct, volume_ecoute_direct], msg_ecoute_direct)
     surveillance.tick(ui_tick, nb_captures, [etat_vd, statut, etat_taper, etat_capture, liste_captures,
                                              nb_captures, ecoute_capture, msg_mode_jeu, bouton_mode_jeu],
                       show_progress="hidden")

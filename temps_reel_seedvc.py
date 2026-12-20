@@ -278,7 +278,8 @@ def main():
     except Exception:
         extra = None
     a_traiter, a_jouer, a_ecouter = queue.Queue(maxsize=3), queue.Queue(maxsize=3), queue.Queue(maxsize=3)
-    volume_ecoute = float(cfg.get("volume_ecoute", 0.6))
+    # volume du retour dans le casque : modifiable en direct (« ecoute 0.4 », 0 = muet)
+    volume_ecoute = [max(0.0, min(1.5, float(cfg.get("volume_ecoute", 0.6))))]
 
     def pousser(q, x):
         # File pleine : on jette le plus ancien plutôt que d'accumuler du retard
@@ -303,7 +304,8 @@ def main():
             x = x[:frames]
             if len(x) < frames:
                 x = np.pad(x, (0, frames - len(x)))
-            outdata[:] = np.repeat((x * gain)[:, None], outdata.shape[1], axis=1)
+            g = gain[0] if isinstance(gain, list) else gain      # liste = volume réglable pendant la voix
+            outdata[:] = np.repeat((x * g)[:, None], outdata.shape[1], axis=1)
         return rappel
 
     if sys.platform == "win32":
@@ -368,6 +370,11 @@ def main():
                 transformer.set()
             elif ordre == "ptt 0":
                 transformer.clear()
+            elif ordre.startswith("ecoute "):
+                try:
+                    volume_ecoute[0] = max(0.0, min(1.5, float(ordre.split()[1])))
+                except ValueError:
+                    pass
         arret.set()
     threading.Thread(target=surveiller_stdin, daemon=True).start()
     while not arret.is_set():

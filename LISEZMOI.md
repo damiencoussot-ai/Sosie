@@ -50,6 +50,10 @@ Pour les curieux : le moteur se trouve dans `%LOCALAPPDATA%\Programs\Sosie\moteu
 - **Assistant du premier lancement** : 3 écrans (le micro virtuel VB-Cable, ta première voix, le réglage de Discord avec un schéma).
 - **Mode 😊 Simple / 🛠️ Expert** (en haut à droite) : en simple, seulement l'essentiel ; en expert, tous les réglages (latence, seuils, périphériques, puissance…).
 
+## Nouveautés 1.3.1
+
+- **🎧 M'entendre dans le casque** (🎮 En jeu → Voix en direct) : décoche pour ne plus entendre ta voix transformée en retour (l'écho d'environ 0,3 s). Le volume du retour se règle pendant que tu parles. Tes potes n'entendent jamais d'écho, quel que soit ce réglage.
+
 ## Les 4 onglets
 
 1. **Ajouter une voix** : dépose des vidéos ou des audios (une partie de Call of Duty, des vocaux Discord…), ou enregistre directement le son du PC ou un micro. Clique sur Analyser : Sosie isole la voix, écarte les cris et le bruit, puis sépare les personnes. Écoute les aperçus, coche ton ami, confirme son accord, et c'est terminé. Tu peux compléter une voix plus tard avec d'autres fichiers.

@@ -82,10 +82,19 @@ class TempsReel:
         self.proc: subprocess.Popen | None = None
         self.lignes: list[str] = []
         self.profil = ""
+        self.moteur = ""
 
     @property
     def actif(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
+
+    def regler_ecoute(self, volume: float) -> bool:
+        """Volume du retour de ta voix transformée dans le casque, sans couper la voix (0 = muet).
+        Vrai si appliqué tout de suite ; l'autre moteur (Applio) le prend au prochain démarrage."""
+        if self.actif and self.moteur == "seedvc":
+            self.envoyer(f"ecoute {max(0.0, min(1.5, float(volume))):.2f}")
+            return True
+        return False
 
     def envoyer(self, ordre: str):
         """Ordre au moteur en marche (« ptt 1 », « ptt 0 »…). Sans effet s'il est arrêté."""
@@ -97,7 +106,8 @@ class TempsReel:
             log.warning(f"ordre « {ordre} » non transmis : {e}")
 
     def demarrer(self, profil: str, usage: str, micro: str, sortie: str, ecoute: str | None,
-                 demi_tons: int, latence_ms: int, ptt: bool = False, antibruit: str = "doux"):
+                 demi_tons: int, latence_ms: int, ptt: bool = False, antibruit: str = "doux",
+                 volume_ecoute: float = 0.6):
         """Générateur : renvoie l'avancement, puis « en direct »."""
         valider_profil(profil)
         verifier_usage(profil, usage)
@@ -108,6 +118,7 @@ class TempsReel:
             raise ValueError("Le moteur de voix en direct n'est pas installé : relance installer.bat "
                              "(il faut une carte graphique NVIDIA ou AMD).")
         self.arreter()
+        self.moteur = moteur
         fichier = Path(tempfile.mkdtemp(prefix="sosie_direct_")) / "reglages.json"
         if moteur == "seedvc":
             from .moteur import references
@@ -115,7 +126,8 @@ class TempsReel:
             if not refs:
                 raise ValueError("Cette voix n'a pas encore d'extrait de référence : refais l'analyse dans 🎤 Voix.")
             reglages = {"reference": str(refs[0]), "micro": micro, "sortie": sortie, "ecoute": ecoute or "",
-                        "prompt_s": 5.0, "ptt": bool(ptt), "antibruit": antibruit}
+                        "prompt_s": 5.0, "ptt": bool(ptt), "antibruit": antibruit,
+                        "volume_ecoute": float(volume_ecoute)}
             commande = [sys.executable, str(RACINE / "temps_reel_seedvc.py"), str(fichier)]
             dossier = str(DOSSIER_SEEDVC)
         else:
@@ -123,7 +135,7 @@ class TempsReel:
             reglages = {"applio": modele["applio"], "pth": modele["pth"], "index": modele.get("index", ""),
                         "index_rate": modele.get("index_rate", 0.5), "micro": micro, "sortie": sortie,
                         "ecoute": ecoute or "", "demi_tons": int(demi_tons), "latence_ms": int(latence_ms),
-                        "ptt": bool(ptt)}
+                        "ptt": bool(ptt), "volume_ecoute": float(volume_ecoute)}
             commande = [modele["python"], str(RACINE / "temps_reel_applio.py"), str(fichier)]
             dossier = modele["applio"]
         fichier.write_text(json.dumps(reglages, ensure_ascii=False), encoding="utf-8")

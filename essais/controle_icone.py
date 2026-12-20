@@ -11,6 +11,9 @@ import threading
 import time
 import urllib.request
 
+# la console de Windows n'affiche pas les emoji des messages (⚠️) : sortie en UTF-8
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 PORT = "7898"
 env = {**os.environ, "SOSIE_PORT": PORT, "SOSIE_CONTROLE": "1", "PYTHONIOENCODING": "utf-8",
        "PYTHONUNBUFFERED": "1", "NO_PROXY": "127.0.0.1,localhost"}

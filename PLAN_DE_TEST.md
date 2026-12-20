@@ -50,6 +50,8 @@ En cas de problème : onglet ❔ Aide → « Préparer le rapport » → copie-l
 14q. Premier lancement (supprime « assistant_fini » dans reglages.json) : les 3 écrans s'enchaînent, « Retour » et « Passer » marchent, le schéma Discord s'affiche ? ___
 14r. Mode Simple : options avancées cachées ; Expert : elles reviennent, et le choix est gardé au prochain lancement ? ___
 
+14s. Voix en direct, « M'entendre dans le casque » décoché puis réactivé : plus d'écho dans le casque, et tes potes t'entendent toujours ? Le curseur de volume change le retour sans couper la voix ? ___
+
 ## E. Récupération
 17. Ferme Sosie pendant la voix en direct : le micro est-il libéré tout de suite ? Relance : tout redémarre ? ___
 

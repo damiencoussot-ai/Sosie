@@ -293,6 +293,7 @@ jobs:
         run: |
           $env:HF_HOME = "$PWD\modeles\hf"; $env:TORCH_HOME = "$PWD\modeles\torch"
           $env:TEMP = "$PWD\temp"; $env:TMP = "$PWD\temp"; $env:GRADIO_TEMP_DIR = "$PWD\temp\gradio"
+          $env:PYTHONIOENCODING = 'utf-8'
           env\Scripts\python.exe essais\controle_icone.py
           if ($LASTEXITCODE -ne 0) { throw "Canal de commande en échec" }
 
