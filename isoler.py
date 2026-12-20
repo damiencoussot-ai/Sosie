@@ -55,6 +55,33 @@ def precharger():
     sys.exit(0 if ok else 1)
 
 
+def _carte_graphique() -> list[str] | None:
+    """DirectML : la carte graphique sous Windows (AMD comme NVIDIA), 5 à 10 fois plus rapide que le
+    processeur pour le modèle principal. None si indisponible (ou SOSIE_ISOLATION_CPU=1)."""
+    if os.environ.get("SOSIE_ISOLATION_CPU") == "1":
+        return None
+    try:
+        import onnxruntime as ort
+        if "DmlExecutionProvider" in ort.get_available_providers():
+            return ["DmlExecutionProvider", "CPUExecutionProvider"]
+    except Exception:
+        pass
+    return None
+
+
+def _separateur(dossier: Path, modele: str, fournisseurs: list[str] | None):
+    sep = Separator(
+        log_level=logging.WARNING,
+        model_file_dir=str(RACINE / "modeles" / "uvr"),
+        output_dir=str(dossier),
+        use_soundfile=True,
+    )
+    if fournisseurs:
+        sep.onnx_execution_provider = fournisseurs   # utilisé par load_model pour les modèles ONNX
+    sep.load_model(model_filename=modele)
+    return sep
+
+
 def main():
     if sys.argv[1:] == ["--precharger"]:
         precharger()
@@ -65,17 +92,27 @@ def main():
     courant = {s: s for s in sources}
     fond = {}
 
+    carte = _carte_graphique()
+    print(f"[isolation] calcul sur : {'carte graphique (DirectML)' if carte else 'processeur'}", file=sys.stderr)
+    total = len(ETAPES) * len(sources)
+    fait = 0
     for n, (modele, marque) in enumerate(ETAPES):
-        sep = Separator(
-            log_level=logging.WARNING,
-            model_file_dir=str(RACINE / "modeles" / "uvr"),
-            output_dir=str(sortie),
-            use_soundfile=True,
-        )
-        sep.load_model(model_filename=modele)
+        sep = _separateur(sortie, modele, carte)
+        sep_cpu = None
         for source, fichier in list(courant.items()):
+            # Sosie lit ces lignes pour afficher l'avancement
+            print(f"PROGRES {fait} {total} {n + 1} {len(ETAPES)}", file=sys.stderr, flush=True)
             try:
-                fichiers = sep.separate(fichier)
+                try:
+                    fichiers = sep.separate(fichier)
+                except Exception as e:
+                    if not carte:
+                        raise
+                    # pilote de carte graphique capricieux : on refait ce fichier sur le processeur
+                    print(f"[isolation] carte graphique en échec ({e}) : nouvel essai sur le processeur",
+                          file=sys.stderr, flush=True)
+                    sep_cpu = sep_cpu or _separateur(sortie, modele, None)
+                    fichiers = sep_cpu.separate(fichier)
                 resultat = _choisir(fichiers, sortie, marque)
                 if resultat and resultat.exists():
                     courant[source] = str(resultat)
@@ -85,7 +122,9 @@ def main():
                         fond[source] = str(reste)
             except Exception as e:  # un fichier raté garde sa version précédente
                 print(f"[isolation] {modele} a échoué sur {fichier} : {e}", file=sys.stderr)
+            fait += 1
         print(f"[isolation] étape terminée : {modele}", file=sys.stderr)
+    print(f"PROGRES {total} {total} {len(ETAPES)} {len(ETAPES)}", file=sys.stderr, flush=True)
 
     print(json.dumps({s: {"voix": courant[s], "fond": fond.get(s)} for s in sources}, ensure_ascii=False))
 

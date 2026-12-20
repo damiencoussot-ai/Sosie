@@ -22,6 +22,9 @@ from .telecommande import Telecommande
 from .temps_reel import PoussePourParler, TempsReel, demi_tons_auto, mesurer_ma_voix, modele_rvc, moteur_direct, seedvc_disponible
 
 moteur = Moteur()
+from .puissance import NIVEAUX, appliquer_priorite  # noqa: E402
+moteur.choisir_puissance(reglages().get("puissance", "auto"))
+appliquer_priorite(moteur.niveau)
 sb = Soundboard()
 telecommande = Telecommande(sb)
 enregistreur = Enregistreur()
@@ -482,6 +485,7 @@ def _statut_html():
         pastille("Son en jeu actif" if sb.actif else "Son en jeu arrêté", ok=sb.actif),
         pastille(f"Voix transformée : {voix_direct.profil}" if voix_direct.actif else "Voix transformée éteinte",
                  ok=voix_direct.actif),
+        pastille(f"PC : {NIVEAUX[moteur.niveau]}", ok=True),
         pastille("🔴 Enregistrement en cours" if capture.en_enregistrement else
                  ("Capture rapide prête" if capture.active else "Capture rapide arrêtée"), ok=capture.active),
     ]
@@ -610,6 +614,7 @@ def ui_voix_direct(profil, micro, cable, casque, latence, mode_ptt, touche_ptt, 
             if ma_hauteur:
                 sauver_reglages({**reglages(), "ma_hauteur_hz": round(ma_hauteur, 1)})
         demi_tons = demi_tons_auto(profil, ma_hauteur)
+        moteur.liberer_gpu()   # PC moyen ou léger : la mémoire graphique va à la voix en direct
         for etat in voix_direct.demarrer(profil, usage, Soundboard.nom(micro), Soundboard.nom(cable),
                                          Soundboard.nom(casque), int(demi_tons), int(latence), ptt=ptt,
                                          antibruit=ANTIBRUIT.get(antibruit, "doux")):
@@ -853,6 +858,17 @@ def ui_etat_taper():
     return base + (f"\n\nDernière phrase : {taper.dernier_etat}" if taper.dernier_etat else "")
 
 
+def ui_puissance(choix):
+    cle = {v: k for k, v in NIVEAUX.items()}.get(choix, "auto")
+    sauver_reglages({**reglages(), "puissance": cle})
+    with moteur.verrou:
+        niveau = moteur.choisir_puissance(cle)
+        moteur._whisper = None                  # rechargé avec le bon nombre de cœurs
+    appliquer_priorite(niveau)
+    return (f"✅ Sosie fonctionne maintenant en mode **{NIVEAUX[niveau]}**.",
+            gr.update(value=moteur.reglages_puissance["prises"]))
+
+
 def ui_nouveau_code():
     telecommande.regenerer_jeton()
     return ui_telecommande()
@@ -892,7 +908,8 @@ with gr.Blocks(title="Sosie") as app:
         fichiers = gr.File(label="Glisse ses enregistrements ici (audio ou vidéo)", file_count="multiple", height=150)
         bloc_enregistreur(enregistrements_voix)
         bouton_analyser = gr.Button("🔍 Analyser", variant="primary", size="lg")
-        rapport = gr.Markdown()
+        # assez haut pour que la barre d'avancement (pourcentage, temps restant) se voie bien sous le bouton
+        rapport = gr.Markdown(min_height=110)
         bouton_essai_2 = gr.Button("🧪 Ajouter ou refaire les voix d'essai", size="sm")
 
         with gr.Group(visible=True):
@@ -953,7 +970,8 @@ with gr.Blocks(title="Sosie") as app:
         with gr.Accordion("⚙️ Options et détails", open=False):
             with gr.Row():
                 debit = gr.Radio(list(DEBITS), value="Normal", label="Débit")
-                nb = gr.Slider(1, 8, value=4, step=1, label="Essais (plus = meilleur mais plus lent)")
+                nb = gr.Slider(1, 8, value=moteur.reglages_puissance["prises"], step=1,
+                               label="Essais (plus = meilleur mais plus lent)")
             bilan = gr.Textbox(label="Détails", lines=2)
             audio2 = gr.Audio(label="Deuxième meilleure version", type="filepath")
             tableau = gr.Dataframe(headers=["Version", "Statut", "Score", "Compréhension", "Ressemblance", "Durée (s)",
@@ -1156,6 +1174,16 @@ with gr.Blocks(title="Sosie") as app:
         gr.Markdown("### Ça ne marche pas ?\nClique ci-dessous, copie le rapport et envoie-le sur Discord.")
         bouton_rapport = gr.Button("📋 Préparer le rapport", variant="primary")
         rapport_diag = gr.Textbox(show_label=False, lines=12, buttons=["copy"])
+        with gr.Accordion("⚡ Puissance de ton PC", open=False):
+            gr.Markdown("Sosie s'adapte à ton PC pour ne jamais le faire ramer. **Puissant** : tout sur la carte "
+                        "graphique, modèles gardés en mémoire, le plus rapide. **Équilibré** : un gros modèle à la fois, "
+                        "Sosie passe après le jeu. **Léger** : moins d'essais par phrase et moins de processeur, "
+                        "pour les petites machines.\n\n"
+                        f"Détecté chez toi : **{NIVEAUX[moteur.niveau_detecte]}** ({moteur.explication_puissance}).")
+            choix_puissance = gr.Radio(["Automatique"] + list(NIVEAUX.values()),
+                                       value=NIVEAUX.get(reglages().get("puissance"), "Automatique"),
+                                       label="Niveau")
+            msg_puissance = gr.Markdown()
         with gr.Accordion("Matériel détecté", open=False):
             gr.JSON(diagnostic())
         with gr.Accordion("📜 Licences des modèles", open=False):
@@ -1174,7 +1202,8 @@ with gr.Blocks(title="Sosie") as app:
 
     # Voix
     bouton_analyser.click(ui_analyser, [fichiers, enregistrements_voix, isoler_voix, verifier, seuil_voix],
-                          [rapport, analyse_state, choisis] + apercus)
+                          [rapport, analyse_state, choisis] + apercus, show_progress="full",
+                          show_progress_on=[rapport])
     bouton_regrouper.click(ui_regrouper, [analyse_state, seuil_voix], [rapport, analyse_state, choisis] + apercus)
     bouton_creer.click(ui_creer, [nom, analyse_state, choisis, accord, usages, note],
                        [resultat_creation, profil, profil_vc, profil_applio, profil_suppr, profil_direct,
@@ -1271,6 +1300,7 @@ with gr.Blocks(title="Sosie") as app:
         curseur.release(enregistrer_reglages,
                         [usage_sb, vol_micro, vol_ecoute, demarrage_auto, sortie_micro, sortie_ecoute, entree_micro], None)
 
+    choix_puissance.change(ui_puissance, choix_puissance, [msg_puissance, nb])
     bouton_rapport.click(lambda: rapport_diagnostic(diagnostic()), None, rapport_diag)
 
     def effacer_journal():

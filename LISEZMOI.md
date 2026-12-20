@@ -32,6 +32,14 @@ Pour les curieux : le moteur se trouve dans `%LOCALAPPDATA%\Programs\Sosie\moteu
 - **Enregistrements jamais perdus** : Sosie fermé ou PC éteint pendant un ctrl+alt+e ? L'enregistrement est récupéré au prochain lancement (♻️ Récupéré).
 - **Installation plus rapide** (téléchargements en parallèle) et **mise à jour en un clic** quand une nouvelle version est publiée (bouton en haut de la fenêtre).
 
+## Nouveautés 1.2.1
+
+- **Isolation de la voix sur la carte graphique** (AMD ou NVIDIA, via DirectML) : 5 à 10 fois plus rapide. Si la carte refuse, Sosie bascule tout seul sur le processeur.
+- **Pourcentage et temps restant** pendant l'analyse des voix et le changement de voix.
+- **Sosie s'adapte à ton PC** (❔ Aide → ⚡ Puissance de ton PC) : *Puissant* (tout sur la carte, le plus rapide), *Équilibré* (un gros modèle à la fois, Sosie passe après le jeu), *Léger* (moins d'essais, moins de processeur). Détecté automatiquement ; tu peux le forcer.
+- La voix en direct garde la priorité : pas de coupures quand le jeu charge le PC.
+- Correctif : « Générer » plantait (erreur metadata_errors).
+
 ## Les 4 onglets
 
 1. **Ajouter une voix** : dépose des vidéos ou des audios (une partie de Call of Duty, des vocaux Discord…), ou enregistre directement le son du PC ou un micro. Clique sur Analyser : Sosie isole la voix, écarte les cris et le bruit, puis sépare les personnes. Écoute les aperçus, coche ton ami, confirme son accord, et c'est terminé. Tu peux compléter une voix plus tard avec d'autres fichiers.

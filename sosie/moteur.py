@@ -142,16 +142,85 @@ def convertir(fichier: str, dossier: Path) -> Path:
     return cible
 
 
-def isoler(wavs: list[Path], dossier: Path) -> list[tuple[Path, Path | None]]:
+def _executer_suivi(cmd: list[str], delai: float, durees: list[float], progression,
+                    **kw) -> subprocess.CompletedProcess:
+    """Comme _executer, mais lit les lignes « PROGRES fait total » d'isoler.py pour faire avancer la barre
+    en continu : entre deux lignes, l'avancement est estimé au temps passé, d'après la vitesse mesurée."""
+    import queue as _queue
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                         errors="replace", env=env, **kw)
+    lignes: _queue.Queue = _queue.Queue()
+    sortie, erreurs = [], []
+
+    def lire(flux, garde):
+        for l in flux:
+            garde.append(l)
+            lignes.put(l)
+    fils = [threading.Thread(target=lire, args=(p.stdout, sortie), daemon=True),
+            threading.Thread(target=lire, args=(p.stderr, erreurs), daemon=True)]
+    for f in fils:
+        f.start()
+    debut = time.time()
+    n_fichiers = max(1, len(durees))
+    poids = [d / max(1e-6, sum(durees)) for d in durees] or [1.0]   # un fichier long compte plus
+    fait, total, debut_travail = 0, 0, time.time()
+    sur_carte = None
+    while True:
+        try:
+            l = lignes.get(timeout=1.0)
+            if l.startswith("PROGRES"):
+                morceaux = l.split()
+                fait, total = int(morceaux[1]), int(morceaux[2])
+                debut_travail = time.time()
+            elif "calcul sur :" in l:
+                sur_carte = "carte graphique" in l
+        except _queue.Empty:
+            pass
+        if p.poll() is not None and lignes.empty():
+            break
+        if time.time() - debut > delai:
+            p.kill()
+            log.error(f"délai dépassé ({delai:.0f} s) : isolation")
+            return subprocess.CompletedProcess(cmd, 124, "".join(sortie), f"Délai dépassé ({delai:.0f} s)")
+        if total:
+            # part déjà faite (pondérée par la durée des fichiers) + estimation du travail en cours
+            etapes = total // n_fichiers
+            fait_pond = sum(poids[i % n_fichiers] for i in range(fait)) / max(1, etapes)
+            ecoule = time.time() - debut
+            vitesse = ecoule / fait_pond if fait_pond > 0 else None      # secondes pour tout le travail
+            courant = poids[fait % n_fichiers] / max(1, etapes) if fait < total else 0
+            if vitesse:
+                en_cours = min(0.95 * courant, (time.time() - debut_travail) / vitesse)
+                reste = max(0, vitesse * (1 - fait_pond - en_cours))
+                temps = (f"environ {reste / 60:.0f} min restantes" if reste >= 90
+                         else f"environ {max(5, round(reste / 5) * 5):.0f} s restantes")
+            else:
+                en_cours = min(0.9 * courant, (time.time() - debut_travail) / (60 + sum(durees) * 0.3) * courant)
+                temps = "calcul du temps restant…"
+            ou = " · sur ta carte graphique" if sur_carte else (" · sur le processeur" if sur_carte is False else "")
+            progression(min(0.99, fait_pond + en_cours),
+                        f"Isolation de la voix (son du jeu, musique){ou} · {temps}")
+    for f in fils:
+        f.join(timeout=5)
+    return subprocess.CompletedProcess(cmd, p.returncode, "".join(sortie), "".join(erreurs))
+
+
+def isoler(wavs: list[Path], dossier: Path, progression=None) -> list[tuple[Path, Path | None]]:
     """Pour chaque fichier : (voix seule, fond sans voix). Sans le module
-    d'isolation, on renvoie le fichier tel quel et pas de fond."""
+    d'isolation, on renvoie le fichier tel quel et pas de fond.
+    progression(part de 0 à 1, texte) : avancement en direct (pourcentage, temps restant)."""
     if not isolation_disponible():
         return [(w, None) for w in wavs]
-    # L'isolation tourne sur le processeur, en 2 passes : on laisse 6 fois la
-    # durée du son (une vidéo d'1 h -> 6 h maximum), et 30 min au moins.
-    duree = sum(sf.info(str(w)).duration for w in wavs)
-    r = _executer([str(PYTHON_ISOLATION), str(RACINE / "isoler.py"), str(dossier), *map(str, wavs)],
-                  delai=max(1800, 6 * duree), cwd=RACINE)
+    # 2 passes ; sur le processeur c'est long : on laisse 6 fois la durée du son
+    # (une vidéo d'1 h -> 6 h maximum), et 30 min au moins.
+    durees = [sf.info(str(w)).duration for w in wavs]
+    duree = sum(durees)
+    cmd = [str(PYTHON_ISOLATION), str(RACINE / "isoler.py"), str(dossier), *map(str, wavs)]
+    if progression:
+        r = _executer_suivi(cmd, max(1800, 6 * duree), durees, progression, cwd=RACINE)
+    else:
+        r = _executer(cmd, delai=max(1800, 6 * duree), cwd=RACINE)
     if r.returncode == 124:
         raise ValueError(f"L'isolation de la voix a pris trop de temps ({duree/60:.0f} min de son). "
                          "Découpe la vidéo en morceaux de 10 à 20 minutes, ou décoche « Retirer le son du jeu ».")
@@ -407,6 +476,46 @@ class Moteur:
         self._whisper = None
         self._vc = None
         self.verrou = threading.RLock()
+        self.choisir_puissance(config().get("puissance", "auto"))
+
+    # ---------------------------------------------------------------- puissance du PC
+    def choisir_puissance(self, choix: str = "auto") -> str:
+        """« auto » : d'après la carte graphique, la mémoire et le processeur ; sinon un niveau imposé."""
+        from .puissance import REGLAGES, detecter
+        vram = None
+        if self.appareil == "cuda":
+            try:
+                vram = torch.cuda.get_device_properties(0).total_memory / 1e9
+            except Exception:
+                vram = None
+        self.niveau_detecte, self.explication_puissance = detecter(vram, self.appareil == "cuda")
+        self.niveau = choix if choix in REGLAGES else self.niveau_detecte
+        self.reglages_puissance = REGLAGES[self.niveau]
+        if self.appareil == "cpu":
+            # sans carte graphique, tout passe par le processeur : on lui laisse de quoi faire tourner le PC
+            torch.set_num_threads(max(2, (os.cpu_count() or 4) // 2))
+        return self.niveau
+
+    def _liberer(self, *noms: str):
+        """Décharge des modèles de la mémoire de la carte graphique (petits PC : un gros modèle à la fois)."""
+        import gc
+        for n in noms:
+            if getattr(self, n, None) is not None:
+                setattr(self, n, None)
+                log.info(f"modèle {n.strip('_')} déchargé pour libérer la mémoire")
+        gc.collect()
+        if self.appareil == "cuda":
+            try:
+                torch.cuda.empty_cache()
+            except Exception:
+                pass
+
+    def liberer_gpu(self):
+        """Avant la voix en direct (autre programme sur la même carte) : sur un PC moyen ou léger,
+        on rend la mémoire graphique ; les modèles se rechargent tout seuls à la prochaine génération."""
+        if not self.reglages_puissance["garder_modeles"]:
+            with self.verrou:
+                self._liberer("_tts", "_vc")
 
     # ---------------------------------------------------------------- modèles
     @property
@@ -416,6 +525,8 @@ class Moteur:
 
     def _charger_tts(self):
         if self._tts is None:
+            if not self.reglages_puissance["garder_modeles"]:
+                self._liberer("_vc")
             from chatterbox.mtl_tts import ChatterboxMultilingualTTS
             try:
                 self._tts = ChatterboxMultilingualTTS.from_pretrained(device=self.appareil)
@@ -436,8 +547,9 @@ class Moteur:
         if self._whisper is None:
             from faster_whisper import WhisperModel
             # faster-whisper ne gère pas les GPU AMD ; le processeur suffit.
-            # la moitié des cœurs au plus : le jeu, Discord et la soundboard gardent de quoi tourner
-            coeurs = max(2, (os.cpu_count() or 4) // 2)
+            # une partie des cœurs seulement (selon la puissance du PC) : le jeu et Discord gardent de quoi tourner
+            from .puissance import coeurs_whisper
+            coeurs = coeurs_whisper(self.niveau)
             self._whisper = WhisperModel(config().get("whisper", "small"), device="cpu", compute_type="int8",
                                          cpu_threads=coeurs, num_workers=1)
         return self._whisper
@@ -474,7 +586,8 @@ class Moteur:
         if isoler_voix:
             if isolation_disponible():
                 avance(0.1, "Isolation de la voix (son du jeu, musique, bruits)… peut prendre plusieurs minutes")
-                wavs = [v for v, _ in isoler(wavs, travail / "isoles")]
+                wavs = [v for v, _ in isoler(wavs, travail / "isoles",
+                                             lambda x, msg: avance(0.1 + 0.35 * x, msg))]
                 rapport.append("Voix isolée du jeu, de la musique et des bruits.")
             else:
                 rapport.append("⚠️ Module d'isolation non installé (installer.bat) : fichiers utilisés tels quels.")
@@ -508,9 +621,14 @@ class Moteur:
         textes: dict[str, str] = {}
         if verifier:
             gardes = []
+            debut_verif = time.time()
             for i, p in enumerate(segments):
-                if i % 10 == 0:
-                    avance(0.5 + 0.3 * i / len(segments), f"Vérification des passages {i}/{len(segments)}…")
+                if i:
+                    reste = (time.time() - debut_verif) / i * (len(segments) - i)
+                    temps = f"environ {reste / 60:.0f} min restantes" if reste >= 90 else f"environ {max(5, round(reste / 5) * 5):.0f} s restantes"
+                else:
+                    temps = "calcul du temps restant…"
+                avance(0.5 + 0.3 * i / len(segments), f"Vérification des passages {i + 1}/{len(segments)} · {temps}")
                 with self.verrou:
                     segs, _ = self.whisper.transcribe(audio_whisper(p), language="fr", beam_size=1, vad_filter=False)
                     segs = list(segs)
@@ -948,6 +1066,8 @@ class Moteur:
     def vc(self):
         with self.verrou:
             if self._vc is None:
+                if not self.reglages_puissance["garder_modeles"]:
+                    self._liberer("_tts")
                 from chatterbox.vc import ChatterboxVC
                 try:
                     self._vc = ChatterboxVC.from_pretrained(device=self.appareil)
@@ -978,7 +1098,7 @@ class Moteur:
         fond = None
         if isolation_disponible():
             avance(0.08, "Séparation de la voix et du fond…")
-            wav, fond = isoler([wav], travail / "isole")[0]
+            wav, fond = isoler([wav], travail / "isole", lambda x, msg: avance(0.08 + 0.32 * x, msg))[0]
         voix, _ = librosa.load(wav, sr=SR_SOURCE, mono=True)
         sortie = np.zeros_like(voix)
 
@@ -1006,7 +1126,7 @@ class Moteur:
         rvc_ok = False
 
         for k, (d, f) in enumerate(zones):
-            avance(0.15 + 0.8 * k / len(zones), f"Changement de voix {k+1}/{len(zones)}…")
+            avance(0.40 + 0.53 * k / len(zones), f"Changement de voix {k+1}/{len(zones)}…")
             morceau = travail / f"zone_{k}.wav"
             sf.write(morceau, voix[d:f], SR_SOURCE)
             with self.verrou:

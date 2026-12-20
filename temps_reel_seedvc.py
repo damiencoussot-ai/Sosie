@@ -306,6 +306,14 @@ def main():
             outdata[:] = np.repeat((x * gain)[:, None], outdata.shape[1], axis=1)
         return rappel
 
+    if sys.platform == "win32":
+        # la voix en direct passe avant tout le reste (Sosie peut tourner en priorité basse sur les petits PC) :
+        # pas de coupures dans la voix quand le jeu charge le PC
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x00008000)
+        except Exception:
+            pass
     arret = threading.Event()
     # push-to-talk : sans lui, toujours transformée ; avec lui, seulement pendant que la touche est maintenue
     transformer = threading.Event()

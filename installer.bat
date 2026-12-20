@@ -212,7 +212,9 @@ if exist env_isolation rmdir /s /q env_isolation
 "%PYEXE%" %PYARG% -m venv env_isolation
 env_isolation\Scripts\python.exe -m pip install --upgrade pip >nul 2>&1
 rem audioread : audio-separator l'importe sans le déclarer, et librosa 1.0 ne l'apporte plus
-call :UV_ISO || env_isolation\Scripts\python.exe -m pip install "audio-separator[cpu]" audioread -c contraintes_isolation.txt
+rem onnxruntime-directml : l'isolation tourne sur la carte graphique (AMD ou NVIDIA), 5 à 10 fois plus vite.
+rem Il remplace onnxruntime (version processeur) : les deux ne peuvent pas cohabiter.
+call :UV_ISO || (env_isolation\Scripts\python.exe -m pip uninstall -y onnxruntime >nul 2>&1 & env_isolation\Scripts\python.exe -m pip install audio-separator onnxruntime-directml audioread -c contraintes_isolation.txt)
 if not errorlevel 1 env_isolation\Scripts\python.exe -c "from audio_separator.separator import Separator; import audio_separator.separator.architectures.mdx_separator, audio_separator.separator.architectures.vr_separator"
 if not errorlevel 1 copy /y contraintes_isolation.txt env_isolation\iso_ok.txt >nul
 if errorlevel 1 (
@@ -295,7 +297,8 @@ exit /b %errorlevel%
 
 :UV_ISO
 if not defined UV exit /b 1
-"%UV%" pip install --python env_isolation\Scripts\python.exe "audio-separator[cpu]" audioread -c contraintes_isolation.txt
+"%UV%" pip uninstall --python env_isolation\Scripts\python.exe onnxruntime >nul 2>&1
+"%UV%" pip install --python env_isolation\Scripts\python.exe audio-separator onnxruntime-directml audioread -c contraintes_isolation.txt
 exit /b %errorlevel%
 
 rem ---------- Pause, sauf quand Sosie.exe installe lui-même : personne à qui la demander ----------

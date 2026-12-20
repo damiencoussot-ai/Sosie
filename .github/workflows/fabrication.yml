@@ -201,6 +201,8 @@ jobs:
         run: |
           env_isolation\Scripts\python.exe -c "from audio_separator.separator import Separator; import audio_separator.separator.architectures.mdx_separator, audio_separator.separator.architectures.vr_separator; print('isolation : import OK')"
           if ($LASTEXITCODE -ne 0) { throw "Le module d'isolation ne s'importe pas" }
+          env_isolation\Scripts\python.exe -c "import onnxruntime as o; p = o.get_available_providers(); print('isolation, calcul possible sur :', p); assert 'DmlExecutionProvider' in p"
+          if ($LASTEXITCODE -ne 0) { throw "DirectML (carte graphique) absent du module d'isolation" }
           env\Scripts\python.exe -m pip check
           env\Scripts\python.exe -c "import chatterbox.mtl_tts, chatterbox.vc, gradio, faster_whisper, librosa, sounddevice, soundcard, pynput, sklearn, imageio_ffmpeg, qrcode, num2words, pyloudnorm, perth; assert perth.PerthImplicitWatermarker is not None, 'filigrane Perth indisponible'; from chatterbox.mtl_tts import ChatterboxMultilingualTTS; import tkinter; r = tkinter.Tk(); r.destroy(); import sosie.taper, sosie.capture, sosie.temps_reel; print('moteur : imports OK, case Taper pour parler OK')"
           if ($LASTEXITCODE -ne 0) { throw "Un module du moteur ne s'importe pas" }
