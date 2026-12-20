@@ -61,8 +61,8 @@ def demi_tons_auto(profil: str, ma_hauteur: float | None) -> int:
     return int(np.clip(round(12 * np.log2(cible / ma_hauteur)), -14, 14))
 
 
-def mesurer_ma_voix(nom_micro: str, secondes: float = 5.0) -> tuple[float | None, float]:
-    """Enregistre quelques secondes au micro : (hauteur moyenne en Hz, niveau en dB)."""
+def enregistrer_micro(nom_micro: str, secondes: float) -> tuple[np.ndarray, int]:
+    """Quelques secondes du micro choisi : (son mono, fréquence)."""
     import sounddevice as sd
     from .soundboard import Soundboard
     index = Soundboard.index_par_nom(nom_micro, entree=True)
@@ -76,7 +76,12 @@ def mesurer_ma_voix(nom_micro: str, secondes: float = 5.0) -> tuple[float | None
     audio = sd.rec(int(secondes * sr), samplerate=sr, channels=1, dtype="float32", device=index,
                    extra_settings=extra)
     sd.wait()
-    audio = audio[:, 0]
+    return audio[:, 0], sr
+
+
+def mesurer_ma_voix(nom_micro: str, secondes: float = 5.0) -> tuple[float | None, float]:
+    """Enregistre quelques secondes au micro : (hauteur moyenne en Hz, niveau en dB)."""
+    audio, sr = enregistrer_micro(nom_micro, secondes)
     niveau = float(20 * np.log10(np.sqrt(np.mean(audio ** 2)) + 1e-9))
     return hauteur_mediane(audio, sr), niveau
 
@@ -137,6 +142,16 @@ class TempsReel:
             return True
         return False
 
+    def regler_fin(self, demi_tons: int | None = None, fidelite: float | None = None) -> bool:
+        """Voix entraînée : hauteur et fidélité du timbre changées en direct. Vrai si appliqué."""
+        if not (self.actif and self.moteur == "rvc"):
+            return False
+        if demi_tons is not None:
+            self.envoyer(f"hauteur {int(demi_tons)}")
+        if fidelite is not None:
+            self.envoyer(f"index {float(fidelite):.2f}")
+        return True
+
     def envoyer(self, ordre: str):
         """Ordre au moteur en marche (« ptt 1 », « ptt 0 »…). Sans effet s'il est arrêté."""
         try:
@@ -148,7 +163,7 @@ class TempsReel:
 
     def demarrer(self, profil: str, usage: str, micro: str, sortie: str, ecoute: str | None,
                  demi_tons: int, latence_ms: int, ptt: bool = False, antibruit: str = "doux",
-                 volume_ecoute: float = 0.6):
+                 volume_ecoute: float = 0.6, fidelite: float | None = None):
         """Générateur : renvoie l'avancement, puis « en direct »."""
         valider_profil(profil)
         verifier_usage(profil, usage)
@@ -178,7 +193,8 @@ class TempsReel:
             modele = modele_entraine(profil)
             reglages = {"moteur": "rvc", "pth": modele["pth"], "index": modele.get("index", ""),
                         # l'index rapproche le timbre de celui appris ; sans index, on s'en passe
-                        "index_rate": 0.5 if modele.get("index") else 0.0, "protect": 0.33,
+                        "index_rate": (0.5 if fidelite is None else float(fidelite)) if modele.get("index") else 0.0,
+                        "protect": 0.33,
                         "demi_tons": int(demi_tons), "micro": micro, "sortie": sortie, "ecoute": ecoute or "",
                         "ptt": bool(ptt), "antibruit": antibruit, "volume_ecoute": float(volume_ecoute)}
             commande = [sys.executable, str(RACINE / "temps_reel_seedvc.py"), str(fichier)]

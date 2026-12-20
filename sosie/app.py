@@ -775,6 +775,9 @@ def ui_voix_direct(profil, micro, cable, casque, latence, mode_ptt, touche_ptt, 
             if ma_hauteur:
                 sauver_reglages({**reglages(), "ma_hauteur_hz": round(ma_hauteur, 1)})
         demi_tons = demi_tons_auto(profil, ma_hauteur)
+        fin = reglages().get("reglage_fin", {}).get(profil, {})
+        if fin.get("hauteur") is not None:
+            demi_tons = int(fin["hauteur"])          # réglée à la main pour cette voix
         moteur.liberer_gpu()   # PC moyen ou léger : la mémoire graphique va à la voix en direct
         r = reglages()
         # « M'entendre dans le casque » : le retour arrive avec le décalage de la transformation (écho).
@@ -783,7 +786,8 @@ def ui_voix_direct(profil, micro, cable, casque, latence, mode_ptt, touche_ptt, 
         for etat in voix_direct.demarrer(profil, usage, Soundboard.nom(micro), Soundboard.nom(cable),
                                          retour, int(demi_tons), int(latence), ptt=ptt,
                                          antibruit=ANTIBRUIT.get(antibruit, "doux"),
-                                         volume_ecoute=float(r.get("volume_ecoute_direct", 0.6))):
+                                         volume_ecoute=float(r.get("volume_ecoute_direct", 0.6)),
+                                         fidelite=fin.get("fidelite")):
             yield etat
         if voix_direct.actif:
             # retenue pour le Mode jeu et le menu de l'icône : « reprendre la même voix » en un clic
@@ -810,6 +814,65 @@ def ui_ecoute_direct(entendre: bool, volume: float) -> str:
     if voix_direct.regler_ecoute(volume):
         return f"🎧 Volume du retour : {int(round(volume * 100))} %"
     return "↻ Ce moteur de voix prend le nouveau volume au prochain « 🟢 Activer »."
+
+
+def ui_reglage_fin_charger(profil):
+    """Valeurs du réglage fin pour cette voix : celles choisies à la main, sinon l'automatique."""
+    if not profil:
+        return gr.update(), gr.update(), ""
+    fin = reglages().get("reglage_fin", {}).get(profil, {})
+    auto = demi_tons_auto(profil, reglages().get("ma_hauteur_hz"))
+    from .entrainement import modele_entraine
+    note = ("" if modele_entraine(profil) else
+            "ℹ️ Ces réglages agissent sur une voix **entraînée** (🎤 Voix → 🎓). Celle-ci ne l'est pas encore.")
+    return (gr.update(value=fin.get("hauteur", auto), info=f"Automatique pour ta voix : {auto:+d}"),
+            gr.update(value=fin.get("fidelite", 0.5)), note)
+
+
+def ui_reglage_fin(profil, hauteur, fidelite):
+    if not profil:
+        return "Choisis d'abord la voix."
+    r = reglages()
+    fins = dict(r.get("reglage_fin", {}))
+    fins[profil] = {"hauteur": int(hauteur), "fidelite": round(float(fidelite), 2)}
+    sauver_reglages({**r, "reglage_fin": fins})
+    if voix_direct.actif and voix_direct.profil == profil and voix_direct.regler_fin(int(hauteur), float(fidelite)):
+        return f"🎛️ Appliqué en direct : hauteur {int(hauteur):+d}, fidélité {float(fidelite):.2f}"
+    return "🎛️ Gardé pour cette voix : pris en compte au prochain « 🟢 Activer »."
+
+
+def ui_reglage_fin_auto(profil):
+    r = reglages()
+    fins = dict(r.get("reglage_fin", {}))
+    fins.pop(profil, None)
+    sauver_reglages({**r, "reglage_fin": fins})
+    h, f, note = ui_reglage_fin_charger(profil)
+    auto = demi_tons_auto(profil, r.get("ma_hauteur_hz")) if profil else 0
+    if voix_direct.actif and voix_direct.profil == profil:
+        voix_direct.regler_fin(auto, 0.5)
+    return h, f, "↺ Réglages automatiques remis."
+
+
+def ui_essai_rendu(profil, micro, hauteur, fidelite):
+    """Parle 6 secondes : tu entends ta vraie voix, puis la même phrase avec la voix entraînée.
+    Pour régler la hauteur et la fidélité sans passer par Discord."""
+    from .entrainement import modele_entraine
+    from .temps_reel import enregistrer_micro
+    if not profil:
+        raise gr.Error("Choisis d'abord la voix.")
+    if not modele_entraine(profil):
+        raise gr.Error("Cette voix n'est pas encore entraînée (🎤 Voix → 🎓 Entraîner).")
+    try:
+        audio, sr = enregistrer_micro(Soundboard.nom(micro), 6.0)
+        dossier = Path(tempfile.mkdtemp(prefix="sosie_essai_"))
+        brut, rendu = dossier / "ma_voix.wav", dossier / "sa_voix.wav"
+        import soundfile as sf
+        sf.write(brut, audio, sr)
+        if not moteur.voix_entrainee(brut, rendu, profil, int(hauteur), float(fidelite)):
+            raise ValueError("La conversion a échoué : envoie le rapport d'erreur (❔ Aide).")
+    except Exception as e:
+        raise _erreur(e)
+    return str(brut), str(rendu), "▶ Compare : ta vraie voix, puis la sienne. Ajuste et réessaie si besoin."
 
 
 def ui_voix_direct_stop():
@@ -1058,7 +1121,10 @@ def _surveiller_pour_icone():
 DUREE_DISCORD = 60
 
 
-def ui_discord_ecouter(enregistrements, progress=gr.Progress()):
+DUREES_DISCORD = {"1 min": 60, "3 min": 180, "5 min (idéal pour entraîner)": 300}
+
+
+def ui_discord_ecouter(enregistrements, duree_choisie=None, progress=gr.Progress()):
     """Écoute le son du PC pendant une minute (le pote parle sur Discord), puis lance l'analyse.
     Le reste (prénom, accord) se fait comme d'habitude, en dessous."""
     import time as _t
@@ -1078,11 +1144,12 @@ def ui_discord_ecouter(enregistrements, progress=gr.Progress()):
     debut = _t.time()
     try:
         ANNULATION.clear()
-        while (ecoule := _t.time() - debut) < DUREE_DISCORD:
+        duree = DUREES_DISCORD.get(duree_choisie, DUREE_DISCORD)
+        while (ecoule := _t.time() - debut) < duree:
             if ANNULATION.is_set():
                 raise gr.Error("⏹ Écoute annulée.")
-            progress(ecoule / DUREE_DISCORD,
-                     desc=f"🎧 J'écoute Discord… encore {int(DUREE_DISCORD - ecoule)} s. Fais parler ton pote "
+            progress(ecoule / duree,
+                     desc=f"🎧 J'écoute Discord… encore {int(duree - ecoule)} s. Fais parler ton pote "
                           "(il raconte sa journée, il lit un texte). Toi, coupe ton micro.")
             _t.sleep(0.5)
     finally:
@@ -1480,7 +1547,11 @@ with gr.Blocks(title="Sosie") as app:
                             "journée, il lit un texte). Coupe ton micro et ne lance pas de sons pendant ce temps. "
                             "Ensuite, Sosie analyse tout seul : il ne reste qu'à choisir sa voix, son prénom et son accord, "
                             "juste en dessous.")
-                bouton_discord = gr.Button("🎧 Écouter Discord 1 minute et créer sa voix", variant="primary", size="lg")
+                with gr.Row(equal_height=True):
+                    bouton_discord = gr.Button("🎧 Écouter Discord et créer sa voix", variant="primary", size="lg",
+                                               scale=3)
+                    duree_discord = gr.Radio(list(DUREES_DISCORD), value="1 min", show_label=False, scale=2,
+                                             container=False)
             gr.Markdown("### Ou dépose ses enregistrements\nVocaux, clips ou vidéos de parties, même avec le son du jeu. "
                         "Sosie fait le tri tout seul.")
             fichiers = gr.File(label="Glisse ses enregistrements ici (audio ou vidéo)", file_count="multiple", height=150)
@@ -1677,8 +1748,9 @@ with gr.Blocks(title="Sosie") as app:
                             profil_direct = gr.Dropdown(lister_profils(), label="Parler avec la voix de", scale=2)
                             bouton_vd_on = gr.Button("🟢 Activer", variant="primary", scale=1)
                             bouton_vd_off = gr.Button("🔴 Arrêter", scale=1)
-                        info_direct = gr.Markdown("Tu parles normalement : tes potes entendent sa voix, homme ou femme, "
-                                                  "sans effet robot. 30 secondes de sa voix suffisent, sans entraînement.")
+                        info_direct = gr.Markdown("Tu parles normalement : tes potes entendent sa voix, homme ou femme. "
+                                                  "Ça marche tout de suite ; pour un rendu vraiment réaliste, entraîne "
+                                                  "la voix (🎤 Voix → 🎓 Entraîner), Sosie l'utilisera tout seul.")
                         with gr.Row():
                             mode_ptt = gr.Radio(MODES_PTT, value=reglages().get("ptt_mode", MODES_PTT[0]),
                                                 label="Ta voix transformée", scale=3)
@@ -1695,6 +1767,19 @@ with gr.Blocks(title="Sosie") as app:
                             volume_ecoute_direct = gr.Slider(0, 1.5, value=reglages().get("volume_ecoute_direct", 0.6),
                                                              step=0.05, scale=2, label="Volume du retour")
                         msg_ecoute_direct = gr.Markdown()
+                        with gr.Accordion("🎛️ Réglage fin de la voix entraînée (pendant que tu parles)", open=False):
+                            gr.Markdown("**Hauteur** : si la voix sonne trop aiguë ou trop grave par rapport à ton pote, "
+                                        "décale de 1 ou 2. **Fidélité du timbre** : plus haut = plus proche de sa voix, "
+                                        "plus bas = plus naturel et plus clair. Change en direct, sans couper.")
+                            with gr.Row():
+                                hauteur_fin = gr.Slider(-12, 12, value=0, step=1, label="Hauteur (demi-tons)", scale=2)
+                                fidelite_fin = gr.Slider(0, 1, value=0.5, step=0.05, label="Fidélité du timbre", scale=2)
+                                bouton_fin_auto = gr.Button("↺ Automatique", scale=1)
+                            msg_fin = gr.Markdown()
+                            bouton_essai_rendu = gr.Button("🎙️ Essayer : parle 6 secondes, écoute le rendu")
+                            with gr.Row():
+                                essai_brut = gr.Audio(label="Ta vraie voix", interactive=False)
+                                essai_rendu = gr.Audio(label="Avec sa voix entraînée", interactive=False)
                         etat_vd = gr.Markdown()
                     if not direct_disponible():
                         gr.Markdown("🎭 *La voix en direct a besoin d'une carte graphique NVIDIA ou AMD : relance installer.bat "
@@ -1882,6 +1967,12 @@ with gr.Blocks(title="Sosie") as app:
                                         mode_ptt, touche_ptt, antibruit],
                        etat_vd).then(_statut_html, None, statut)
     bouton_vd_off.click(ui_voix_direct_stop, None, etat_vd).then(_statut_html, None, statut)
+    profil_direct.change(ui_reglage_fin_charger, profil_direct, [hauteur_fin, fidelite_fin, msg_fin])
+    hauteur_fin.release(ui_reglage_fin, [profil_direct, hauteur_fin, fidelite_fin], msg_fin)
+    fidelite_fin.release(ui_reglage_fin, [profil_direct, hauteur_fin, fidelite_fin], msg_fin)
+    bouton_fin_auto.click(ui_reglage_fin_auto, profil_direct, [hauteur_fin, fidelite_fin, msg_fin])
+    bouton_essai_rendu.click(lambda: "🎙️ Parle maintenant, 6 secondes…", None, msg_fin).then(
+        ui_essai_rendu, [profil_direct, entree_micro, hauteur_fin, fidelite_fin], [essai_brut, essai_rendu, msg_fin])
     ecoute_direct.change(ui_ecoute_direct, [ecoute_direct, volume_ecoute_direct], msg_ecoute_direct)
     volume_ecoute_direct.release(ui_ecoute_direct, [ecoute_direct, volume_ecoute_direct], msg_ecoute_direct)
     surveillance.tick(ui_tick, nb_captures, [etat_vd, statut, etat_taper, etat_capture, liste_captures,
@@ -1894,7 +1985,7 @@ with gr.Blocks(title="Sosie") as app:
     app.load(lambda: (_apparence_mode_jeu()[0], _mode_jeu["message"]), None, [bouton_mode_jeu, msg_mode_jeu])
 
     # ------------------------------------------------ 🎧 voix d'un pote depuis Discord
-    evt_discord = bouton_discord.click(ui_discord_ecouter, enregistrements_voix,
+    evt_discord = bouton_discord.click(ui_discord_ecouter, [enregistrements_voix, duree_discord],
                                        [enregistrements_voix, rapport, analyse_state, choisis] + apercus,
                                        show_progress_on=[rapport])
     bouton_annuler_analyse.click(_annuler, None, rapport, cancels=[evt_analyse, evt_discord])

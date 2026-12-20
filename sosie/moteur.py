@@ -954,7 +954,8 @@ class Moteur:
         return str(cible)
 
     # --------------------------------------------------------- 3. génération
-    def voix_entrainee(self, entree: Path, sortie: Path, profil: str, demi_tons: int = 0) -> bool:
+    def voix_entrainee(self, entree: Path, sortie: Path, profil: str, demi_tons: int = 0,
+                       fidelite: float = 0.5) -> bool:
         """Passe un son par le modèle ENTRAÎNÉ de la voix (si elle a été entraînée dans Sosie)."""
         from .entrainement import DOSSIER_APPLIO, _environnement, applio_disponible, modele_entraine
         m = modele_entraine(profil)
@@ -962,7 +963,7 @@ class Moteur:
             return False
         t0 = time.time()
         r = _executer([sys.executable, str(RACINE / "rvc_fichier.py"), str(entree), str(sortie), m["pth"],
-                       m.get("index", ""), str(int(demi_tons)), "0.5" if m.get("index") else "0"],
+                       m.get("index", ""), str(int(demi_tons)), f"{fidelite:.2f}" if m.get("index") else "0"],
                       delai=300, cwd=DOSSIER_APPLIO, env_sup=_environnement())
         if r.returncode != 0 or not Path(sortie).exists():
             log.error("voix entraînée : échec sur un fichier : " + (r.stdout + r.stderr)[-800:])

@@ -529,6 +529,17 @@ def main():
                 transformer.set()
             elif ordre == "ptt 0":
                 transformer.clear()
+            elif ordre.startswith(("hauteur ", "index ")) and hasattr(conv, "r"):
+                # voix entraînée : réglage fin pendant que tu parles, sans couper la voix
+                cle, _, valeur = ordre.partition(" ")
+                try:
+                    if cle == "hauteur":
+                        conv.r["demi_tons"] = int(max(-24, min(24, round(float(valeur)))))
+                    else:
+                        conv.r["index_rate"] = max(0.0, min(1.0, float(valeur)))
+                    print(f"REGLE {cle}={valeur}", flush=True)
+                except ValueError:
+                    pass
             elif ordre.startswith("ecoute "):
                 try:
                     volume_ecoute[0] = max(0.0, min(1.5, float(ordre.split()[1])))

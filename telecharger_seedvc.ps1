@@ -22,7 +22,20 @@ $code = 1
 try {
     if (Test-Path -LiteralPath $x) { Remove-Item -LiteralPath $x -Recurse -Force }
     Invoke-WebRequest -UseBasicParsing "https://github.com/$Depot/archive/$Version.zip" -OutFile $zip
-    Expand-Archive -LiteralPath $zip -DestinationPath $x -Force
+    try {
+        Expand-Archive -LiteralPath $zip -DestinationPath $x -Force
+    }
+    catch {
+        # Expand-Archive de Windows PowerShell refuse certaines archives : tar (inclus dans Windows 10/11) les ouvre
+        if (Test-Path -LiteralPath $x) { Remove-Item -LiteralPath $x -Recurse -Force }
+        New-Item -ItemType Directory -Path $x | Out-Null
+        & tar.exe -xf $zip -C $x
+        if ($LASTEXITCODE -ne 0) {
+            Remove-Item -LiteralPath $x -Recurse -Force
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [IO.Compression.ZipFile]::ExtractToDirectory($zip, $x)
+        }
+    }
     # le zip contient un seul dossier « <dépôt>-<version> »
     $racine = (Get-ChildItem -LiteralPath $x -Directory | Select-Object -First 1).FullName
 
