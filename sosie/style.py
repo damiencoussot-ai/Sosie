@@ -162,6 +162,16 @@ button.pad:active {{ transform: scale(.97); background: linear-gradient(90deg, {
 .sosie-ok {{ background: rgba(34,197,94,.10); border: 1px solid rgba(34,197,94,.4); }}
 .sosie-attention {{ background: rgba(251,191,36,.08); border: 1px solid rgba(251,191,36,.4); }}
 .sosie-attention ol {{ margin: 8px 0 8px 20px; }}
+
+/* Barre d'avancement des longues opérations : grande, lisible, aux couleurs de Sosie */
+.progress-text, .progress-text *, .progress-level-inner, .meta-text-center {{ font-family: inherit !important; }}
+.progress-text {{ font-size: 15px !important; font-weight: 600 !important; color: var(--body-text-color) !important;
+  font-family: inherit !important; white-space: normal !important; text-align: center !important; }}
+.progress-level-inner {{ font-size: 14px !important; font-weight: 600 !important; margin-bottom: 6px !important; }}
+.progress-bar-wrap {{ height: 16px !important; border-radius: 99px !important; overflow: hidden !important;
+  background: rgba(148,163,184,.18) !important; border: none !important; width: min(560px, 90%) !important; }}
+.progress-bar {{ height: 100% !important; border-radius: 99px !important;
+  background: linear-gradient(90deg, #22d3ee, #a855f7) !important; transition: width .6s ease !important; }}
 """
 
 # En-tête : logo onde sonore + nom + état de la machine

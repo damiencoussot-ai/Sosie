@@ -1,5 +1,7 @@
 """Interface de Sosie."""
+import re
 import threading
+import time
 import atexit
 import os
 from pathlib import Path
@@ -210,10 +212,47 @@ def bloc_enregistreur(cible_state):
 
 
 # ---------------------------------------------------------------- 1. voix
+class Avancement:
+    """Enveloppe de gr.Progress pour les longues opérations (analyse, changement de voix…) :
+    la barre ne recule jamais, et le texte dit ce qui reste pour TOUTE l'opération,
+    pas seulement l'étape en cours : « reste 58 % · fini dans environ 3 min (vers 17 h 42) »."""
+
+    _TEMPS_ETAPE = re.compile(r"\s*·\s*(environ [^·]*restantes?|calcul du temps restant…)")
+
+    def __init__(self, progress, mesure_apres: float = 0.06):
+        self.progress = progress
+        self.debut = time.time()
+        self.fait = 0.0
+        self.mesure_apres = mesure_apres
+        self.vitesse = None              # secondes estimées pour toute l'opération (lissée)
+
+    def texte_temps(self, x: float) -> str:
+        ecoule = time.time() - self.debut
+        if x < self.mesure_apres or ecoule < 6:
+            return "calcul du temps restant…"
+        total = ecoule / x
+        # lissage : le temps estimé ne saute pas d'un coup quand une étape plus lente commence
+        self.vitesse = total if self.vitesse is None else 0.7 * self.vitesse + 0.3 * total
+        reste = max(0.0, self.vitesse - ecoule)
+        if reste < 10:
+            return "presque fini"
+        fin = time.strftime("%H h %M", time.localtime(time.time() + reste))
+        duree = f"environ {reste / 60:.0f} min" if reste >= 90 else f"environ {max(10, round(reste / 10) * 10):.0f} s"
+        return f"fini dans {duree} (vers {fin})"
+
+    def __call__(self, x, desc: str | None = None, **kw):
+        x = max(self.fait, min(0.999, float(x or 0)))
+        self.fait = x
+        etape = self._TEMPS_ETAPE.sub("", desc or "").rstrip(" ·…") or "En cours"
+        reste = 100 - int(x * 100)
+        self.progress(x, desc=f"{etape} · reste {reste} % · {self.texte_temps(x)}", **kw)
+
+
 def ui_analyser(fichiers, enregistrements, isoler_voix, verifier, seuil, progress=gr.Progress()):
     tous = [f if isinstance(f, str) else f.name for f in (fichiers or [])] + list(enregistrements or [])
     try:
-        analyse = moteur.analyser(tous, isoler_voix, verifier, progress)
+        analyse = moteur.analyser(tous, isoler_voix, verifier,
+                                  progress if isinstance(progress, Avancement) else Avancement(progress))
         if abs(float(seuil) - analyse["seuil"]) > 1e-6:
             analyse = moteur.regrouper(analyse, float(seuil))
     except Exception as e:
@@ -264,7 +303,7 @@ def ui_creer(nom, analyse, choisis, accord, usages, note):
 
 def ui_voix_essai(progress=gr.Progress()):
     try:
-        msg = moteur.creer_voix_essai(progress)
+        msg = moteur.creer_voix_essai(Avancement(progress))
     except Exception as e:
         raise _erreur(e)
     from .moteur import VOIX_ESSAI
@@ -394,7 +433,7 @@ def ui_changer(fichier, enregistrements, profil, garder_fond, effet, progress=gr
                              (enregistrements[-1] if enregistrements else None)] if c and os.path.exists(c)]
     source = max(candidats, key=os.path.getmtime) if candidats else None
     try:
-        r = moteur.changer_voix(source, profil, garder_fond, True, progress, usage=USAGE_PRIVE, effet=effet)
+        r = moteur.changer_voix(source, profil, garder_fond, True, Avancement(progress), usage=USAGE_PRIVE, effet=effet)
     except Exception as e:
         raise _erreur(e)
     return r["bilan"].replace("\n", "\n\n"), r["audio"], gr.update(value=r["video"], visible=bool(r["video"])), r
