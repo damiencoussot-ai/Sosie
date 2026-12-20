@@ -208,9 +208,26 @@ class Convertisseur:
         return sortie[: self.block]
 
 
-def calibrer(fabrique, sr, mesurer, journal=print):
-    """Choisit la meilleure qualité qui tient en temps réel sur CETTE carte."""
+# Ressemblance d'abord : un extrait de référence plus long donne un timbre bien plus fidèle
+# (Seed-VC accepte 1 à 30 s). On l'essaie avec des blocs courts (délai raisonnable en jeu),
+# puis on raccourcit l'extrait seulement si la carte ne suit pas.
+EXTRAITS_LONGS = [(15.0, 0.25, 15), (15.0, 0.25, 12), (15.0, 0.30, 10), (10.0, 0.25, 12), (10.0, 0.30, 10)]
+
+
+def calibrer(fabrique, sr, mesurer, journal=print, prompt_max: float = 5.0, regler_prompt=None):
+    """Choisit la meilleure qualité qui tient en temps réel sur CETTE carte.
+    Renvoie (bloc, pas, cfg) ; la longueur d'extrait retenue est appliquée par regler_prompt."""
     for cfg in (0.7, 0.0):                   # 0.0 : 1,5 fois plus rapide, à peine moins fidèle
+        if regler_prompt and cfg == 0.7:
+            for prompt, bloc, pas in EXTRAITS_LONGS:
+                if prompt > prompt_max + 0.01:
+                    continue
+                regler_prompt(prompt)
+                temps = mesurer(bloc, pas, cfg)
+                journal(f"CALIBRAGE extrait={prompt:.0f}s bloc={bloc:.2f}s pas={pas} cfg={cfg} -> {temps * 1000:.0f} ms")
+                if temps < MARGE * bloc:
+                    return bloc, pas, cfg
+            regler_prompt(min(5.0, prompt_max))
         for bloc, pas in CANDIDATS:
             temps = mesurer(bloc, pas, cfg)
             journal(f"CALIBRAGE bloc={bloc:.2f}s pas={pas} cfg={cfg} -> {temps * 1000:.0f} ms")
@@ -242,14 +259,15 @@ def main():
     modele = rt.load_models(types.SimpleNamespace(checkpoint_path=None, config_path=None, fp16=True, gpu=0))
     sr = modele[-1]["sampling_rate"]
     reference, _ = librosa.load(cfg["reference"], sr=sr)
-    prompt = float(cfg.get("prompt_s", 5.0))    # 5 s d'extrait : timbre plus fidèle que 3 s
+    # longueur d'extrait de référence : la plus longue que la carte tient (voir calibrer)
+    prompt_max = min(float(cfg.get("prompt_s", 5.0)), len(reference) / sr)
 
-    reglage = {"pas": 10, "cfg": 0.7}
+    reglage = {"pas": 10, "cfg": 0.7, "prompt": min(5.0, prompt_max)}
 
     def infer(entree_16k, block_16k, skip_head, skip_tail, return_length, difference):
         sortie = rt.custom_infer(modele, reference, cfg["reference"],
                                  torch.from_numpy(entree_16k).to(rt.device), block_16k, skip_head, skip_tail,
-                                 return_length, reglage["pas"], reglage["cfg"], prompt, difference)
+                                 return_length, reglage["pas"], reglage["cfg"], reglage["prompt"], difference)
         return sortie.float().cpu().numpy()
 
     def mesurer(bloc, pas, c):
@@ -265,7 +283,8 @@ def main():
         return (time.perf_counter() - t0) / 3
 
     print("CALIBRAGE en cours (quelques secondes)", flush=True)
-    bloc_s, pas, c = calibrer(Convertisseur, sr, mesurer)
+    bloc_s, pas, c = calibrer(Convertisseur, sr, mesurer, prompt_max=prompt_max,
+                              regler_prompt=lambda p: reglage.update(prompt=p))
     reglage.update(pas=pas, cfg=c)
     conv = Convertisseur(infer, sr, bloc_s)
 
@@ -359,7 +378,7 @@ def main():
     for f in flux:
         f.start()
     delai = int((2 * bloc_s + 0.02) * 1000 + 100)
-    print(f"PRET bloc={bloc_s:.2f}s pas={pas} cfg={c} delai≈{delai}ms", flush=True)
+    print(f"PRET bloc={bloc_s:.2f}s pas={pas} cfg={c} extrait={reglage['prompt']:.0f}s delai≈{delai}ms", flush=True)
 
     def surveiller_stdin():
         for ligne in sys.stdin:                 # « stop », « ptt 1 / ptt 0 », ou fermeture de Sosie

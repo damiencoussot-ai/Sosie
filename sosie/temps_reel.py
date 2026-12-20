@@ -77,6 +77,42 @@ def mesurer_ma_voix(nom_micro: str, secondes: float = 5.0) -> tuple[float | None
     return hauteur_mediane(audio, sr), niveau
 
 
+def reference_direct(refs: list[Path], dossier: Path, duree_max: float = 15.0) -> tuple[Path, float]:
+    """Extrait de référence pour la voix en direct : les meilleurs passages de la voix mis bout à bout
+    (silences retirés, volume égalisé), jusqu'à 15 s. Avant : 5 s d'un seul passage, timbre peu fidèle."""
+    import librosa
+    import numpy as np
+    import soundfile as sf
+    sr = 22050
+    morceaux, total = [], 0.0
+    pause = np.zeros(int(0.12 * sr), dtype=np.float32)
+    for r in refs:
+        try:
+            audio, _ = librosa.load(str(r), sr=sr, mono=True)
+        except Exception as e:
+            log.warning(f"référence illisible {r.name} : {e}")
+            continue
+        for debut, fin in librosa.effects.split(audio, top_db=35):
+            bout = audio[debut:fin]
+            if len(bout) < 0.3 * sr:
+                continue
+            crete = float(np.max(np.abs(bout))) or 1.0
+            rms = float(np.sqrt(np.mean(bout ** 2))) or 1e-4
+            bout = bout * min(0.1 / rms, 0.95 / crete)          # même volume pour chaque morceau
+            morceaux += [bout.astype(np.float32), pause]
+            total += len(bout) / sr + 0.12
+            if total >= duree_max:
+                break
+        if total >= duree_max:
+            break
+    if not morceaux:
+        return refs[0], 5.0
+    audio = np.concatenate(morceaux)[: int(duree_max * sr)]
+    sortie = dossier / "reference_direct.wav"
+    sf.write(sortie, audio, sr)
+    return sortie, len(audio) / sr
+
+
 class TempsReel:
     def __init__(self):
         self.proc: subprocess.Popen | None = None
@@ -125,8 +161,9 @@ class TempsReel:
             refs = references(profil)
             if not refs:
                 raise ValueError("Cette voix n'a pas encore d'extrait de référence : refais l'analyse dans 🎤 Voix.")
-            reglages = {"reference": str(refs[0]), "micro": micro, "sortie": sortie, "ecoute": ecoute or "",
-                        "prompt_s": 5.0, "ptt": bool(ptt), "antibruit": antibruit,
+            reference, duree_ref = reference_direct(refs, fichier.parent)
+            reglages = {"reference": str(reference), "micro": micro, "sortie": sortie, "ecoute": ecoute or "",
+                        "prompt_s": min(15.0, duree_ref), "ptt": bool(ptt), "antibruit": antibruit,
                         "volume_ecoute": float(volume_ecoute)}
             commande = [sys.executable, str(RACINE / "temps_reel_seedvc.py"), str(fichier)]
             dossier = str(DOSSIER_SEEDVC)
@@ -158,6 +195,8 @@ class TempsReel:
                     del self.lignes[:-200]          # garde seulement les dernières lignes
                     if ligne.startswith("ERREUR") or "Error" in ligne:
                         log.error("temps réel : " + ligne)
+                    elif ligne.startswith("PRET"):
+                        log.info(f"voix en direct « {profil} » : {ligne}")
         threading.Thread(target=lire, daemon=True).start()
 
         debut = time.time()

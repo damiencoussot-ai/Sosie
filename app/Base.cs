@@ -6,7 +6,7 @@ namespace Sosie
     internal static class Base
     {
         /// <summary>Version du logiciel : la fabrication (GitHub Actions) la lit ici.</summary>
-        public const string Version = "1.3.5";
+        public const string Version = "1.3.6";
     }
 
     internal static class Chemins

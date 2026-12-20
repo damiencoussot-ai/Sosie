@@ -50,6 +50,11 @@ Pour les curieux : le moteur se trouve dans `%LOCALAPPDATA%\Programs\Sosie\moteu
 - **Assistant du premier lancement** : 3 écrans (le micro virtuel VB-Cable, ta première voix, le réglage de Discord avec un schéma).
 - **Mode 😊 Simple / 🛠️ Expert** (en haut à droite) : en simple, seulement l'essentiel ; en expert, tous les réglages (latence, seuils, périphériques, puissance…).
 
+## Nouveautés 1.3.6
+
+- **Voix en direct plus ressemblante** : Sosie lui donne maintenant jusqu'à 15 s des meilleurs passages de la voix (silences retirés, volume égalisé), au lieu de 5 s d'un seul passage. Sur une carte puissante, c'est l'extrait de 15 s qui est gardé ; sinon il est raccourci tout seul pour éviter les coupures.
+- Pour une voix encore plus fidèle : donne-lui plus de son. Refais une analyse avec d'autres enregistrements et crée la voix **avec le même prénom** : les nouveaux passages s'ajoutent aux anciens.
+
 ## Nouveautés 1.3.5
 
 - **Bouton ⏹ Annuler** à côté de « Analyser » et de « Changer la voix » : arrête tout de suite le calcul en cours (isolation comprise). Avant, une analyse bloquée faisait attendre la suivante.
