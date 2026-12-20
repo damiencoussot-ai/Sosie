@@ -16,6 +16,7 @@ from .capture import DOSSIER_CAPTURES, CaptureRapide, Transcripteur, lister_capt
 from .enregistreur import Enregistreur
 from .taper import TaperPourParler
 from .journal import log, rapport_diagnostic
+from .entrainement import QUALITES as QUALITES_ENTRAINEMENT
 from .moteur import (ANNULATION, DOSSIER_PADS, USAGE_PRIVE, Moteur, nettoyer_temporaires, diagnostic,
                      isolation_disponible, lister_profils, supprimer_profil, verifier_annulation)
 from .style import CSS, THEME, entete
@@ -309,6 +310,30 @@ def ui_creer(nom, analyse, choisis, accord, usages, note):
             gr.update(choices=profils), gr.update(choices=profils), gr.update(choices=profils, value=choisi),
             [], None, None, gr.update(choices=[], value=[]),
             gr.update(value=f"Salut les gars, c'est {cree} ! On lance une partie ?") if choisi else gr.update())
+
+
+def ui_etat_entrainement(profil):
+    from .entrainement import applio_disponible, etat
+    if not applio_disponible():
+        return ("⚠️ Le module d'entraînement n'est pas installé sur ce PC (il demande une carte graphique "
+                "NVIDIA ou AMD). Mets Sosie à jour ou relance l'installation.")
+    return etat(profil) if profil else "Choisis la voix à entraîner."
+
+
+def ui_entrainer(profil, qualite, progress=gr.Progress()):
+    from .entrainement import entrainer
+    if not profil:
+        raise gr.Error("Choisis la voix à entraîner.")
+    av = Avancement(progress, nom="entraînement")
+    try:
+        # la carte graphique entière pour l'entraînement : modèles de Sosie déchargés, voix en direct coupée
+        if voix_direct.actif or voix_direct.proc is not None:
+            voix_direct.arreter()
+        moteur.liberer_gpu()
+        msg = entrainer(profil, qualite, lambda x, d="": av(x, desc=d))
+    except Exception as e:
+        raise _erreur(e)
+    return msg, ui_etat_entrainement(profil)
 
 
 def ui_voix_essai(progress=gr.Progress()):
@@ -1482,6 +1507,23 @@ with gr.Blocks(title="Sosie") as app:
                 bouton_creer = gr.Button("✅ Ajouter la voix", variant="primary", size="lg")
                 resultat_creation = gr.Markdown()
 
+            # ------------------------------------------------ 🎓 entraînement : la voix en direct la plus fidèle
+            with gr.Group():
+                gr.Markdown("### 🎓 Entraîner une voix : la voix en direct la plus réaliste\n"
+                            "Sosie apprend vraiment la voix (au lieu de la copier à la volée) à partir de tous ses "
+                            "passages : **10 minutes ou plus** de son propre pour un résultat bluffant. Compte "
+                            "30 min à 1 h sur une bonne carte graphique ; tu peux réduire Sosie pendant ce temps. "
+                            "Ensuite, la voix en direct et « Faire parler » l'utilisent automatiquement.")
+                with gr.Row():
+                    profil_entr = gr.Dropdown(lister_profils(), value=None, label="Voix à entraîner", scale=2)
+                    qualite_entr = gr.Radio(list(QUALITES_ENTRAINEMENT), value=list(QUALITES_ENTRAINEMENT)[1],
+                                            label="Qualité", scale=3)
+                etat_entr = gr.Markdown()
+                with gr.Row():
+                    bouton_entr = gr.Button("🎓 Entraîner cette voix", variant="primary", size="lg", scale=4)
+                    bouton_annuler_entr = gr.Button("⏹ Annuler", size="lg", scale=1)
+                rapport_entr = gr.Markdown(min_height=60)
+
             with gr.Accordion("⚙️ Options", open=False) as acc_options_voix:
                 with gr.Row():
                     isoler_voix = gr.Checkbox(value=isolation_disponible(), interactive=isolation_disponible(),
@@ -1791,6 +1833,10 @@ with gr.Blocks(title="Sosie") as app:
         b.click(ui_voix_essai, None, [msg_essai, profil, profil_vc, profil_applio, profil_suppr, profil_direct,
                                       texte, bloc_essai])
     bouton_applio.click(ui_applio, profil_applio, msg_applio)
+    profil_entr.focus(lambda: gr.update(choices=lister_profils()), None, profil_entr)
+    profil_entr.change(ui_etat_entrainement, profil_entr, etat_entr)
+    evt_entr = bouton_entr.click(ui_entrainer, [profil_entr, qualite_entr], [rapport_entr, etat_entr],
+                                 show_progress="full", show_progress_on=[rapport_entr])
     bouton_suppr.click(ui_supprimer_voix, [profil_suppr, confirme_suppr],
                        [msg_suppr, profil, profil_vc, profil_applio, profil_suppr, profil_direct, confirme_suppr,
                         pads_tab, pad_choix]).then(plus_un, pads_version, pads_version)
@@ -1817,6 +1863,7 @@ with gr.Blocks(title="Sosie") as app:
         return "⏹ Annulé. Tu peux relancer quand tu veux."
 
     bouton_annuler_vc.click(_annuler, None, bilan_vc, cancels=[evt_vc])
+    bouton_annuler_entr.click(_annuler, None, rapport_entr, cancels=[evt_entr])
     bouton_vc_garder.click(ui_changer_garder, [resultat_vc, profil_vc, nom_vc], [msg_vc, pads_tab]).then(
         lambda: gr.update(choices=choix_pads()), None, pad_choix).then(plus_un, pads_version, pads_version)
 

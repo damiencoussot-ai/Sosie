@@ -16,10 +16,11 @@ import random
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
-from dataclasses import dataclass, asdict
+from dataclasses import astuple, dataclass, asdict
 from datetime import datetime
 from pathlib import Path
 
@@ -953,6 +954,22 @@ class Moteur:
         return str(cible)
 
     # --------------------------------------------------------- 3. génération
+    def voix_entrainee(self, entree: Path, sortie: Path, profil: str, demi_tons: int = 0) -> bool:
+        """Passe un son par le modèle ENTRAÎNÉ de la voix (si elle a été entraînée dans Sosie)."""
+        from .entrainement import DOSSIER_APPLIO, _environnement, applio_disponible, modele_entraine
+        m = modele_entraine(profil)
+        if not (m and applio_disponible()):
+            return False
+        t0 = time.time()
+        r = _executer([sys.executable, str(RACINE / "rvc_fichier.py"), str(entree), str(sortie), m["pth"],
+                       m.get("index", ""), str(int(demi_tons)), "0.5" if m.get("index") else "0"],
+                      delai=300, cwd=DOSSIER_APPLIO, env_sup=_environnement())
+        if r.returncode != 0 or not Path(sortie).exists():
+            log.error("voix entraînée : échec sur un fichier : " + (r.stdout + r.stderr)[-800:])
+            return False
+        log.info(f"voix entraînée appliquée en {time.time() - t0:.1f} s")
+        return True
+
     def rvc(self, entree: Path, sortie: Path, profil: str, pitch: int | None = None) -> bool:
         cfg = config()
         applio = Path(cfg.get("applio_dossier", ""))
@@ -1003,6 +1020,8 @@ class Moteur:
                 avec_rvc: bool, travail: Path, prefixe: str, progression=None, base_prog=0.0, part=1.0):
         refs = references(profil)
         base = fiche_profil(profil).get("ressemblance_base", 0.85)
+        from .entrainement import modele_entraine
+        entrainee = modele_entraine(profil) is not None     # appliquée une fois, sur le résultat choisi
         duree_attendue = max(0.8, len(phrase) / 14)   # débit moyen en français
         prises, rvc_ok = [], False
         graine = random.randint(0, 2**31 - 1000)
@@ -1022,7 +1041,7 @@ class Moteur:
             brut = travail / f"{prefixe}brut_{i}.wav"
             sf.write(brut, wav, self.tts.sr)
             source = brut
-            if avec_rvc:
+            if avec_rvc and not entrainee:
                 conv = travail / f"{prefixe}rvc_{i}.wav"
                 if self.rvc(brut, conv, profil):
                     source, rvc_ok = conv, True
@@ -1087,6 +1106,14 @@ class Moteur:
                                round(len(librosa.load(final, sr=16000)[0]) / 16000, 2), moy("score"), "; ".join(rejets))
             prises = [assemblage] + details
 
+        # Voix entraînée : une seule passe, sur le résultat retenu (pas sur chaque prise : bien plus rapide)
+        if avec_rvc and prises and not prises[0].rejet:
+            fini = travail / "voix_entrainee.wav"
+            if self.voix_entrainee(Path(prises[0].fichier), fini, profil):
+                audio, sr_e = librosa.load(fini, sr=None, mono=True)
+                sf.write(fini, filigrane(finaliser(audio, sr_e), SR_SORTIE), SR_SORTIE)
+                prises[0] = Prise(prises[0].numero, str(fini), *astuple(prises[0])[2:])
+                rvc_ok = True
         noter_generation("phrase", profil, texte, usage, prises[0].fichier, score=prises[0].score)
         valides = sum(1 for p in prises if not p.rejet)
         bilan = (f"{len(phrases)} phrase(s) · {self.prises_faites} prise(s) "

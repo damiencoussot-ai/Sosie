@@ -1,0 +1,66 @@
+# Sosie : essai rapide de l'entraînement des voix sur un Windows neuf (processeur).
+# installer.bat pour de vrai (avec le module d'entraînement), puis entraînement de bout en bout,
+# fichier passé par la voix entraînée et voix entraînée en direct hors ligne.
+name: Essai entraînement
+
+on:
+  push:
+    branches: [ entrainement ]
+  workflow_dispatch:
+
+concurrency:
+  group: essai-entrainement-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  entrainement:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: installer.bat cpu (avec le module d'entraînement)
+        shell: pwsh
+        env:
+          SOSIE_AUTO: '1'
+          SOSIE_ESSAI: '1'
+        run: |
+          cmd /d /c "installer.bat cpu > installation.log 2>&1"
+          $code = $LASTEXITCODE
+          Get-Content installation.log -Tail 60 -Encoding utf8
+          if ($code -ne 0) { throw "installer.bat a échoué (code $code)" }
+          if (-not (Test-Path applio\rvc\train\train.py)) { throw "Module d'entraînement (Applio) absent" }
+          if (-not (Select-String installation.log -Pattern 'Empreinte vérifiée' -Quiet)) { throw "Empreinte d'Applio non vérifiée" }
+          env\Scripts\python.exe -m pip check
+          env\Scripts\python.exe -c "import faiss, torchcrepe, torchfcpe, stftpitchshift, webrtcvad, onnxruntime, matplotlib; from torch.utils.tensorboard import SummaryWriter; import numpy, torch; print('entraînement : imports OK, numpy', numpy.__version__, 'torch', torch.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw "Modules d'entraînement non importables" }
+
+      - name: Code d'Applio importable avec l'environnement de Sosie
+        shell: pwsh
+        run: |
+          Push-Location applio
+          $env:APPLIO_ROOT = "$PWD"; $env:APPLIO_LOGS_DIR = "$PWD\logs"; $env:APPLIO_CONFIG_DIR = "$PWD\donnees"
+          ..\env\Scripts\python.exe -c "import sys, os; sys.path.insert(0, os.getcwd()); import rvc.realtime.core, rvc.infer.infer, rvc.train.data_utils, rvc.lib.utils; print('Applio : imports OK')"
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code -ne 0) { throw "Le code d'Applio ne s'importe pas" }
+
+      - name: Entraînement complet d'une voix, puis voix entraînée (fichier et en direct)
+        shell: pwsh
+        timeout-minutes: 90
+        run: |
+          $env:HF_HOME = "$PWD\modeles\hf"; $env:PYTHONIOENCODING = 'utf-8'
+          New-Item -ItemType Directory -Force temp | Out-Null
+          $env:TEMP = "$PWD\temp"; $env:TMP = "$PWD\temp"
+          env\Scripts\python.exe essais\entrainement_complet.py
+          if ($LASTEXITCODE -ne 0) { throw "Entraînement en échec" }
+
+      - name: Journaux
+        if: always()
+        shell: pwsh
+        run: |
+          Get-Content journaux\sosie.log -Tail 120 -ErrorAction SilentlyContinue

@@ -41,7 +41,11 @@ def seedvc_disponible() -> bool:
 
 
 def moteur_direct(profil: str) -> str | None:
-    """« seedvc », « applio » ou None si aucun moteur n'est utilisable."""
+    """« rvc » (voix entraînée par Sosie : la plus fidèle), « seedvc » (copie à la volée),
+    « applio » (modèle d'un Applio installé à part) ou None si aucun moteur n'est utilisable."""
+    from .entrainement import applio_disponible, modele_entraine
+    if modele_entraine(profil) and applio_disponible():
+        return "rvc"
     if seedvc_disponible():
         return "seedvc"
     if modele_rvc(profil):
@@ -168,6 +172,18 @@ class TempsReel:
                         "volume_ecoute": float(volume_ecoute)}
             commande = [sys.executable, str(RACINE / "temps_reel_seedvc.py"), str(fichier)]
             dossier = str(DOSSIER_SEEDVC)
+            env_sup = {}
+        elif moteur == "rvc":
+            from .entrainement import DOSSIER_APPLIO, _environnement, modele_entraine
+            modele = modele_entraine(profil)
+            reglages = {"moteur": "rvc", "pth": modele["pth"], "index": modele.get("index", ""),
+                        # l'index rapproche le timbre de celui appris ; sans index, on s'en passe
+                        "index_rate": 0.5 if modele.get("index") else 0.0, "protect": 0.33,
+                        "demi_tons": int(demi_tons), "micro": micro, "sortie": sortie, "ecoute": ecoute or "",
+                        "ptt": bool(ptt), "antibruit": antibruit, "volume_ecoute": float(volume_ecoute)}
+            commande = [sys.executable, str(RACINE / "temps_reel_seedvc.py"), str(fichier)]
+            dossier = str(DOSSIER_APPLIO)
+            env_sup = _environnement()
         else:
             modele = modele_rvc(profil)
             reglages = {"applio": modele["applio"], "pth": modele["pth"], "index": modele.get("index", ""),
@@ -176,6 +192,7 @@ class TempsReel:
                         "ptt": bool(ptt), "volume_ecoute": float(volume_ecoute)}
             commande = [modele["python"], str(RACINE / "temps_reel_applio.py"), str(fichier)]
             dossier = modele["applio"]
+            env_sup = {}
         fichier.write_text(json.dumps(reglages, ensure_ascii=False), encoding="utf-8")
 
         options = {}
@@ -186,7 +203,7 @@ class TempsReel:
         self.proc = subprocess.Popen(
             commande, cwd=dossier, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, encoding="utf-8", errors="replace",
-            env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}, **options)
+            env={**os.environ, **env_sup, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}, **options)
 
         def lire():
             for ligne in self.proc.stdout:
@@ -212,7 +229,10 @@ class TempsReel:
                 noter_generation("voix_en_direct", profil, "", usage, "", moteur=moteur)
                 details = pret[4:].strip()
                 delai = next((d.split("≈")[1] for d in details.split() if d.startswith("delai")), "")
-                yield (f"🟢 EN DIRECT : tu parles avec la voix de « {profil} »."
+                yield (f"🟢 EN DIRECT : tu parles avec la voix de « {profil} »"
+                       + (" (voix entraînée 🎓)." if moteur == "rvc" else
+                          ". Astuce : entraîne cette voix (🎤 Voix → 🎓) pour un rendu bien plus réaliste."
+                          if moteur == "seedvc" else ".")
                        + (f" Délai ≈ {delai}, qualité réglée au maximum pour ta carte." if delai else ""))
                 return
             if self.proc.poll() is not None:

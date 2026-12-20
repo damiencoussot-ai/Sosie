@@ -232,10 +232,10 @@ rem empreinte du contenu de cette version : chaque fichier et son chemin, voir t
 set "SEEDVC_EMPREINTE=52de38bac1677726114e82cdc17ac0d118f2ebbc42047bdbb6486cb3a9c07ad5"
 if /i "%MODE%"=="cpu" (
   echo       Ignoré : la voix en direct a besoin d'une carte graphique NVIDIA ou AMD.
-  goto MODELES
+  goto APPLIO
 )
 if exist seedvc\version.txt (
-  findstr /x /c:"%SEEDVC_VERSION%" seedvc\version.txt >nul && (echo       Déjà installé, étape sautée. & goto MODELES)
+  findstr /x /c:"%SEEDVC_VERSION%" seedvc\version.txt >nul && (echo       Déjà installé, étape sautée. & goto APPLIO)
 )
 if exist seedvc rmdir /s /q seedvc
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0telecharger_seedvc.ps1" -Version "%SEEDVC_VERSION%" -Empreinte "%SEEDVC_EMPREINTE%" -Temp "%TEMP%" -Destination "%~dp0seedvc"
@@ -243,10 +243,35 @@ if errorlevel 1 if exist seedvc rmdir /s /q seedvc
 if not exist seedvc\real-time-gui.py (
   echo [ATTENTION] Seed-VC n'a pas pu être téléchargé. La voix en direct sera indisponible :
   echo             relance installer.bat plus tard.
-  goto MODELES
+  goto APPLIO
 )
 echo %SEEDVC_VERSION%> seedvc\version.txt
 echo       Seed-VC installé - licence GPL-3.0.
+
+rem ================= [5b/7] Entraînement des voix (Applio) =================
+:APPLIO
+echo.
+echo [5b/7] Module d'entraînement des voix : la voix en direct la plus réaliste...
+set "APPLIO_VERSION=23af57b680ed0eefff02a1ca106386cb4a142b98"
+rem empreinte du contenu de cette version : chaque fichier et son chemin, voir telecharger_seedvc.ps1
+set "APPLIO_EMPREINTE=799f260525f0369faa70bc60b9dd420751db1dc157393ba909a6c045db33d9b8"
+if /i "%MODE%"=="cpu" if not defined SOSIE_ESSAI (
+  echo       Ignoré : l'entraînement a besoin d'une carte graphique NVIDIA ou AMD.
+  goto MODELES
+)
+if exist applio\version.txt (
+  findstr /x /c:"%APPLIO_VERSION%" applio\version.txt >nul && (echo       Déjà installé, étape sautée. & goto MODELES)
+)
+rem les voix déjà entraînées sont rangées avec chaque voix (voix\...\modele) : rien n'est perdu ici
+if exist applio rmdir /s /q applio
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0telecharger_seedvc.ps1" -Version "%APPLIO_VERSION%" -Empreinte "%APPLIO_EMPREINTE%" -Temp "%TEMP%" -Destination "%~dp0applio" -Depot "IAHispano/Applio" -Nom "Applio"
+if errorlevel 1 if exist applio rmdir /s /q applio
+if not exist applio\rvc\train\train.py (
+  echo [ATTENTION] Le module d'entraînement n'a pas pu être téléchargé : relance l'installation plus tard.
+  goto MODELES
+)
+echo %APPLIO_VERSION%> applio\version.txt
+echo       Module d'entraînement installé - code d'Applio, licence MIT.
 
 rem ================= [6/7] Téléchargement des modèles =================
 :MODELES

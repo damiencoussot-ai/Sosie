@@ -1,4 +1,5 @@
-﻿# Sosie : téléchargement de Seed-VC (voix en direct), version figée, empreinte du contenu vérifiée.
+﻿# Sosie : téléchargement de Seed-VC (voix en direct) ou d'Applio (entraînement des voix),
+# version figée, empreinte du contenu vérifiée.
 # Appelé par installer.bat. Les chemins arrivent en paramètres : aucun souci avec une apostrophe
 # ou un espace dans le nom d'utilisateur Windows.
 # L'empreinte porte sur le CONTENU (chaque fichier et son chemin), pas sur le zip lui-même :
@@ -7,19 +8,23 @@ param(
     [Parameter(Mandatory = $true)][string]$Version,
     [Parameter(Mandatory = $true)][string]$Empreinte,
     [Parameter(Mandatory = $true)][string]$Temp,
-    [Parameter(Mandatory = $true)][string]$Destination
+    [Parameter(Mandatory = $true)][string]$Destination,
+    [string]$Depot = 'Plachtaa/seed-vc',
+    [string]$Nom = 'Seed-VC'
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$zip = Join-Path $Temp 'seedvc.zip'
-$x = Join-Path $Temp 'seedvc_x'
+$court = ($Depot -split '/')[1]
+$zip = Join-Path $Temp "$court.zip"
+$x = Join-Path $Temp "$($court)_x"
 $code = 1
 try {
     if (Test-Path -LiteralPath $x) { Remove-Item -LiteralPath $x -Recurse -Force }
-    Invoke-WebRequest -UseBasicParsing "https://github.com/Plachtaa/seed-vc/archive/$Version.zip" -OutFile $zip
+    Invoke-WebRequest -UseBasicParsing "https://github.com/$Depot/archive/$Version.zip" -OutFile $zip
     Expand-Archive -LiteralPath $zip -DestinationPath $x -Force
-    $racine = (Resolve-Path -LiteralPath (Join-Path $x "seed-vc-$Version")).Path
+    # le zip contient un seul dossier « <dépôt>-<version> »
+    $racine = (Get-ChildItem -LiteralPath $x -Directory | Select-Object -First 1).FullName
 
     $sha = [Security.Cryptography.SHA256]::Create()
     $lignes = [Collections.Generic.List[string]]::new()
@@ -33,7 +38,7 @@ try {
     $octets = [Text.Encoding]::UTF8.GetBytes([string]::Concat($tableau))
     $obtenue = ([BitConverter]::ToString($sha.ComputeHash($octets)) -replace '-', '').ToLowerInvariant()
     if ($obtenue -ne $Empreinte.ToLowerInvariant()) {
-        Write-Output "      [ATTENTION] Seed-VC téléchargé mais différent de la version attendue : refusé."
+        Write-Output "      [ATTENTION] $Nom téléchargé mais différent de la version attendue : refusé."
         Write-Output "      Empreinte obtenue $obtenue, $($tableau.Count) fichiers."
         $code = 2
     }
@@ -45,7 +50,7 @@ try {
     }
 }
 catch {
-    Write-Output "      [ATTENTION] Téléchargement de Seed-VC impossible : $($_.Exception.Message)"
+    Write-Output "      [ATTENTION] Téléchargement de $Nom impossible : $($_.Exception.Message)"
     $code = 1
 }
 finally {

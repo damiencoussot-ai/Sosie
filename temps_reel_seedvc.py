@@ -276,18 +276,97 @@ def calibrer(fabrique, sr, mesurer, journal=print, prompt_max: float = 5.0, regl
                        "Utilise « Dire en jeu maintenant » à la place.")
 
 
-# --------------------------------------------------------------------------- programme
-def main():
-    with open(sys.argv[1], encoding="utf-8") as f:
-        cfg = json.load(f)
+# --------------------------------------------------------------------------- voix entraînée (RVC)
+class ConvertisseurRVC:
+    """Voix ENTRAÎNÉE (modèle RVC appris par Sosie, moteur temps réel d'Applio) : bien plus fidèle que la
+    copie à la volée, et plus réactive. Même interface que Convertisseur : un bloc entre, un bloc sort."""
+
+    def __init__(self, vc, sr: int, block_time: float, extra: float, reglages: dict):
+        self.vc, self.sr, self.r = vc, sr, reglages
+        pas = sr // 100
+        self.block = int(round(block_time * sr / pas)) * pas
+        vc.block_frame = self.block
+        vc.extra_frame = int(extra * sr)
+        vc.vc_model.realloc(self.block, vc.extra_frame, vc.crossfade_frame, vc.sola_search_frame)
+        vc.generate_strength()
+
+    def traiter(self, bloc: np.ndarray, maintenant: float | None = None, transformer: bool = True) -> np.ndarray:
+        bloc = np.asarray(bloc, dtype=np.float32)[: self.block]
+        if len(bloc) < self.block:
+            bloc = np.pad(bloc, (0, self.block - len(bloc)))
+        if not transformer:
+            return bloc.copy()
+        sortie, _, _ = self.vc.on_request(bloc, f0_up_key=self.r["demi_tons"], index_rate=self.r["index_rate"],
+                                          protect=self.r["protect"], volume_envelope=1.0)
+        sortie = np.asarray(sortie, dtype=np.float32)[: self.block]
+        if len(sortie) < self.block:
+            sortie = np.pad(sortie, (0, self.block - len(sortie)))
+        return sortie
+
+
+# Contexte d'abord (plus de contexte = mots mieux compris, voix plus naturelle), puis délai le plus court
+CANDIDATS_RVC = [(2.0, 0.12), (2.0, 0.16), (2.0, 0.20), (1.0, 0.12), (1.0, 0.16), (1.0, 0.20), (1.0, 0.25),
+                 (0.5, 0.20), (0.5, 0.25), (0.5, 0.30), (0.5, 0.40)]
+MARGE_RVC = 0.60
+
+
+def calibrer_rvc(mesurer, journal=print):
+    for extra, bloc in CANDIDATS_RVC:
+        temps = mesurer(extra, bloc)
+        journal(f"CALIBRAGE contexte={extra:.1f}s bloc={bloc:.2f}s -> {temps * 1000:.0f} ms")
+        if temps < MARGE_RVC * bloc:
+            return extra, bloc
+    raise RuntimeError("Ta carte graphique est trop lente pour la voix entraînée en direct sans coupures.")
+
+
+def charger_rvc(cfg: dict):
+    """Charge le modèle entraîné (dossier courant : le dossier applio) et règle la qualité pour CETTE carte."""
+    import torch
+    sys.path.insert(0, os.getcwd())
+    from rvc.realtime.core import AUDIO_SAMPLE_RATE, VoiceChanger
+    sr = AUDIO_SAMPLE_RATE
+    print("CHARGEMENT modèle entraîné", flush=True)
+    vc = VoiceChanger(block_frame=int(0.2 * sr), cross_fade_overlap_size=0.05, extra_convert_size=1.0,
+                      model_path=cfg["pth"], index_path=cfg.get("index") or "", f0_method="rmvpe",
+                      embedder_model="contentvec", embedder_model_custom=None, silent_threshold=-55,
+                      vad_enabled=False, sid=0)
+    reglages = {"demi_tons": int(cfg.get("demi_tons", 0)), "index_rate": float(cfg.get("index_rate", 0.5)),
+                "protect": float(cfg.get("protect", 0.33))}
+    sur_carte = str(vc.device).startswith("cuda")
+
+    def mesurer(extra, bloc):
+        conv = ConvertisseurRVC(vc, sr, bloc, extra, reglages)
+        t = np.arange(conv.block) / sr
+        voix = (0.2 * np.sin(2 * np.pi * 140 * t) * (1 + 0.3 * np.sin(2 * np.pi * 3 * t))).astype(np.float32)
+        conv.traiter(voix)                      # 1er passage : préparation
+        if sur_carte:
+            torch.cuda.synchronize()
+        t0 = time.perf_counter()
+        for _ in range(3):
+            conv.traiter(voix)
+        if sur_carte:
+            torch.cuda.synchronize()
+        return (time.perf_counter() - t0) / 3
+
+    print("CALIBRAGE en cours (quelques secondes)", flush=True)
+    extra, bloc_s = calibrer_rvc(mesurer)
+    conv = ConvertisseurRVC(vc, sr, bloc_s, extra, reglages)
+    for buffer in (vc.vc_model.audio_buffer, vc.vc_model.convert_buffer, vc.vc_model.pitch_buffer,
+                   vc.vc_model.pitchf_buffer, vc.sola_buffer):
+        buffer.zero_()                          # pas de reste du calibrage dans la première phrase
+    delai = int((2 * bloc_s + 0.05) * 1000 + 80)
+    info = (f"bloc={bloc_s:.2f}s contexte={extra:.1f}s moteur=entrainee demi_tons={reglages['demi_tons']} "
+            f"delai≈{delai}ms")
+    return conv, sr, bloc_s, info
+
+
+def charger_seedvc(cfg: dict):
+    """Copie de voix à la volée (dossier courant : le dossier seedvc)."""
     sys.path.insert(0, os.getcwd())
     _sans_dac()
     import librosa
-    import sounddevice as sd
     import torch
     _torch_load_compatible(torch)
-    if not torch.cuda.is_available():
-        raise RuntimeError("La voix en direct a besoin d'une carte graphique NVIDIA ou AMD fonctionnelle.")
 
     spec = importlib.util.spec_from_file_location("seedvc_temps_reel", os.path.join(os.getcwd(), "real-time-gui.py"))
     rt = importlib.util.module_from_spec(spec)
@@ -326,6 +405,22 @@ def main():
                               regler_prompt=lambda p: reglage.update(prompt=p))
     reglage.update(pas=pas, cfg=c)
     conv = Convertisseur(infer, sr, bloc_s)
+    delai = int((2 * bloc_s + 0.02) * 1000 + 100)
+    return conv, sr, bloc_s, f"bloc={bloc_s:.2f}s pas={pas} cfg={c} extrait={reglage['prompt']:.0f}s delai≈{delai}ms"
+
+
+# --------------------------------------------------------------------------- programme
+def main():
+    with open(sys.argv[1], encoding="utf-8") as f:
+        cfg = json.load(f)
+    import sounddevice as sd
+    import torch
+    if not torch.cuda.is_available() and not cfg.get("essai_processeur"):
+        raise RuntimeError("La voix en direct a besoin d'une carte graphique NVIDIA ou AMD fonctionnelle.")
+    if cfg.get("moteur") == "rvc":
+        conv, sr, bloc_s, info = charger_rvc(cfg)
+    else:
+        conv, sr, bloc_s, info = charger_seedvc(cfg)
 
     # Flux séparés : micro -> file -> conversion -> file -> micro virtuel (+ casque)
     i_in = trouver(sd, cfg["micro"], True)
@@ -423,8 +518,7 @@ def main():
                                     dtype="float32", extra_settings=extra, callback=lecteur(a_ecouter, volume_ecoute)))
     for f in flux:
         f.start()
-    delai = int((2 * bloc_s + 0.02) * 1000 + 100)
-    print(f"PRET bloc={bloc_s:.2f}s pas={pas} cfg={c} extrait={reglage['prompt']:.0f}s delai≈{delai}ms", flush=True)
+    print(f"PRET {info}", flush=True)
 
     def surveiller_stdin():
         for ligne in sys.stdin:                 # « stop », « ptt 1 / ptt 0 », ou fermeture de Sosie
