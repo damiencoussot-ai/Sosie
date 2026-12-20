@@ -39,6 +39,8 @@ Pour les curieux : le moteur se trouve dans `%LOCALAPPDATA%\Programs\Sosie\moteu
 - **Sosie s'adapte à ton PC** (❔ Aide → ⚡ Puissance de ton PC) : *Puissant* (tout sur la carte, le plus rapide), *Équilibré* (un gros modèle à la fois, Sosie passe après le jeu), *Léger* (moins d'essais, moins de processeur). Détecté automatiquement ; tu peux le forcer.
 - La voix en direct garde la priorité : pas de coupures quand le jeu charge le PC.
 - Correctif : « Générer » plantait (erreur metadata_errors).
+- **Onglet 🎮 En jeu rangé en sous-onglets** : Soundboard, Voix en direct, Taper pour parler, Enregistrer, Réglages. En haut, une seule rangée : son en jeu, ton micro, couper les sons.
+- **Plus fluide** : l'interface ne se redessine que si quelque chose change ; les modèles se chargent en arrière-plan au démarrage, le premier « Générer » est immédiat.
 
 ## Les 4 onglets
 

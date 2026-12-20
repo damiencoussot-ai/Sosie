@@ -1,4 +1,5 @@
 """Interface de Sosie."""
+import threading
 import atexit
 import os
 from pathlib import Path
@@ -62,9 +63,29 @@ def _dire_en_jeu(texte: str):
     for _ in moteur.direct(profil, texte, usage_actuel(), 0.5, 0.5, 1,
                            lambda f, v: sb.jouer_fichier(f, v), annule=lambda: sb.epoque != epoque):
         pass
+    if not reglages().get("premiere_phrase"):
+        sauver_reglages({**reglages(), "premiere_phrase": True})
 
 
 taper = TaperPourParler(_dire_en_jeu, _voix_taper)
+
+
+def _prechauffer():
+    """Charge les modèles en arrière-plan juste après le démarrage, pour que le premier « Générer »
+    soit immédiat. PC puissant : tout ; équilibré : la voix seulement ; léger : rien (à la demande)."""
+    import time as _t
+    _t.sleep(8)          # l'interface s'affiche d'abord
+    try:
+        if moteur.niveau in ("puissant", "equilibre"):
+            moteur.tts
+        if moteur.niveau == "puissant":
+            moteur.whisper
+        log.info(f"modèles préchargés (mode {moteur.niveau})")
+    except Exception as e:
+        log.warning(f"préchargement des modèles : {e}")
+
+
+threading.Thread(target=_prechauffer, daemon=True, name="prechauffage").start()
 voix_direct = TempsReel()
 pousse = PoussePourParler(voix_direct.envoyer)
 sb.voix_direct = voix_direct
@@ -473,13 +494,55 @@ def ui_demarrage_auto():
     return (*menus[:3], msg, etat, _statut_html())
 
 
+_cache_sorties = {"quand": 0.0, "sorties": []}
+
+
+def _sorties_en_cache() -> list[str]:
+    """Liste des sorties audio, relue au plus toutes les 30 s : la demander à Windows toutes les 3 s
+    ralentissait l'interface."""
+    import time as _t
+    if _t.time() - _cache_sorties["quand"] > 30:
+        try:
+            _cache_sorties["sorties"] = Soundboard.peripheriques()[0]
+        except Exception:
+            _cache_sorties["sorties"] = []
+        _cache_sorties["quand"] = _t.time()
+    return _cache_sorties["sorties"]
+
+
+_dernier_affichage: dict = {}
+
+
+def _si_change(cle: str, valeur):
+    """Ne renvoie la valeur au navigateur que si elle a changé : pas de clignotement, moins de travail."""
+    if _dernier_affichage.get(cle) == valeur:
+        return gr.update()
+    _dernier_affichage[cle] = valeur
+    return valeur
+
+
+def ui_tick(nb_connu):
+    """Une seule mise à jour toutes les 3 s pour tout l'onglet (au lieu de trois)."""
+    etat_vd, statut = ui_surveiller_direct()
+    capture_etat, liste, nb, ecoute = ui_capture_tick(nb_connu)
+    if not isinstance(statut, dict):
+        statut = _si_change("statut", statut)
+    return (etat_vd, statut, _si_change("taper", ui_etat_taper()),
+            _si_change("capture", capture_etat) if not isinstance(capture_etat, dict) else capture_etat,
+            liste, nb, ecoute)
+
+
 def _statut_html():
+    """Le résumé, affiché par une action : on retient ce qui est à l'écran pour la mise à jour automatique."""
+    html = _statut_brut()
+    _dernier_affichage["statut"] = html
+    return html
+
+
+def _statut_brut():
     """Résumé en une ligne, compréhensible d'un coup d'œil."""
     from .style import pastille
-    try:
-        sorties, _ = Soundboard.peripheriques()
-    except Exception:
-        sorties = []
+    sorties = _sorties_en_cache()
     cable_ok = any("CABLE INPUT" in s.upper() for s in sorties)
     pastilles = [
         pastille("Son en jeu actif" if sb.actif else "Son en jeu arrêté", ok=sb.actif),
@@ -619,6 +682,8 @@ def ui_voix_direct(profil, micro, cable, casque, latence, mode_ptt, touche_ptt, 
                                          Soundboard.nom(casque), int(demi_tons), int(latence), ptt=ptt,
                                          antibruit=ANTIBRUIT.get(antibruit, "doux")):
             yield etat
+        if voix_direct.actif and not reglages().get("premiere_phrase"):
+            sauver_reglages({**reglages(), "premiere_phrase": True})
         if ptt and voix_direct.actif:
             pousse.activer(touche_ptt)
             yield (f"🟢 EN DIRECT : maintiens **{touche_ptt}** pour parler avec la voix de « {profil} ». "
@@ -643,9 +708,9 @@ def ui_surveiller_direct():
         if not _relance_auto_faite["oui"]:
             _relance_auto_faite["oui"] = True
             log.warning("flux audio en panne : relance automatique")
-            return sb.relancer(), _statut_html()
+            return sb.relancer(), _statut_brut()
         return ("⚠️ Le son est en panne (périphérique débranché ?). Rebranche-le puis clique sur "
-                "« 🔄 Relancer le son ».", _statut_html())
+                "« 🔄 Relancer le son ».", _statut_brut())
     if sb.actif:
         _relance_auto_faite["oui"] = False
     if voix_direct.proc is not None and not voix_direct.actif:
@@ -654,8 +719,8 @@ def ui_surveiller_direct():
         voix_direct.arreter()
         log.error(f"voix en direct arrêtée toute seule : {derniere}")
         return (f"⚠️ La voix en direct s'est arrêtée toute seule ({derniere}). Ta vraie voix repasse.",
-                _statut_html())
-    return gr.update(), _statut_html()
+                _statut_brut())
+    return gr.update(), _statut_brut()
 
 
 def ui_selection(choix):
@@ -1007,167 +1072,174 @@ with gr.Blocks(title="Sosie") as app:
 
     # ============================================================ 🎮 EN JEU
     with gr.Tab("🎮 En jeu"):
-        with gr.Row():
-            bouton_on = gr.Button("▶ Activer le son en jeu", variant="primary", size="lg")
-            bouton_off = gr.Button("⏸ Désactiver", size="lg")
-            bouton_stop = gr.Button("⏹ Couper les sons", variant="stop", size="lg")
-        etat_sb = gr.Markdown()
-        bouton_relancer = gr.Button("🔄 Relancer le son (si ça ne marche plus)", size="sm")
-        with gr.Row():
+        # une seule rangée : le son en jeu, ta voix, et le bouton panique
+        with gr.Row(equal_height=True):
+            bouton_on = gr.Button("▶ Activer le son en jeu", variant="primary", scale=3)
+            bouton_off = gr.Button("⏸ Pause", scale=1)
             micro_ok = reglages().get("micro_mixe", False)
-            bouton_micro_on = gr.Button("🎤 Faire passer ma voix aussi", visible=not micro_ok)
-            bouton_micro_off = gr.Button("🔇 Ne plus faire passer ma voix", visible=micro_ok)
-        etat_micro = gr.Markdown("Si Discord ou ton jeu utilise **CABLE Output**, active « Faire passer ma voix » "
-                                 "pour que tes potes t'entendent aussi." if not reglages().get("micro_mixe") else "")
+            bouton_micro_on = gr.Button("🎤 Activer mon micro", visible=not micro_ok, scale=2)
+            bouton_micro_off = gr.Button("🔇 Couper mon micro", visible=micro_ok, scale=2)
+            bouton_stop = gr.Button("⏹ Couper les sons", variant="stop", scale=2)
+        etat_sb = gr.Markdown()
+        etat_micro = gr.Markdown("<small>Discord ou ton jeu sur **CABLE Output** ? « Activer mon micro » : tes potes "
+                                 "t'entendent aussi, en plus des sons.</small>" if not reglages().get("micro_mixe") else "")
 
-        with gr.Accordion("⌨️ Taper pour parler en jeu", open=True):
-            gr.Markdown("En plein jeu, appuie sur le raccourci : une petite case s'ouvre par-dessus le jeu. "
-                        "Tape ta phrase, **Entrée** : la voix choisie la dit dans Discord ou dans le jeu, et tu "
-                        "reviens au jeu. **Échap** ferme, **↑** reprend une phrase précédente. "
-                        "*Si ton jeu est en plein écran exclusif, passe-le en « fenêtré sans bordure » pour voir la case.*")
-            r_t = reglages()
-            with gr.Row():
-                taper_actif = gr.Checkbox(value=r_t.get("taper_actif", True), label="Activé")
-                taper_voix = gr.Dropdown(lister_profils(), value=_voix_taper() or None, label="Voix utilisée", scale=2)
-                taper_raccourci = gr.Textbox(value=r_t.get("taper_raccourci", "ctrl+alt+t"), label="Raccourci")
-                bouton_taper_ok = gr.Button("✔ Appliquer")
-            etat_taper = gr.Markdown(ui_etat_taper())
-
-        with gr.Accordion("⏺ Enregistrer quand tu veux (Discord, jeu, vidéo…)", open=True):
-            texte_capture = gr.Markdown(_texte_capture())
-            etat_capture = gr.Markdown(capture.etat())
-            with gr.Row():
-                bouton_cap_garder = gr.Button("💾 Garder les dernières secondes", variant="primary")
-                bouton_cap_libre = gr.Button("⏺ Démarrer / ⏹ Arrêter un enregistrement")
-            cherche_capture = gr.Textbox(show_label=False,
-                                         placeholder="🔍 Retrouver un extrait par ce qui a été dit (ex. « t'es mort »)")
-            with gr.Row():
-                liste_captures = gr.Dropdown(choix_captures(), label="Mes enregistrements (le plus récent en haut)",
-                                             value=None, scale=2)
-                ecoute_capture = gr.Audio(type="filepath", label="Écoute", scale=2)
-            texte_capture_lu = gr.Markdown()
-            with gr.Row():
-                bouton_cap_pad = gr.Button("➕ Ajouter à ma soundboard", size="sm")
-                bouton_cap_voix = gr.Button("🎤 Créer une voix avec", size="sm")
-                bouton_cap_vc = gr.Button("🎭 Changer la voix dedans", size="sm")
-                bouton_cap_suppr = gr.Button("🗑️ Supprimer", size="sm")
-            msg_capture = gr.Markdown()
-            nb_captures = gr.State(len(lister_captures()))
-            with gr.Accordion("Réglages de l'enregistrement", open=False):
-                rc0 = reglages_capture()
-                with gr.Row():
-                    cap_active = gr.Checkbox(value=rc0["capture_active"], label="Capture rapide active")
-                    cap_pc = gr.Checkbox(value=rc0["capture_pc"], label="Le son du PC (tes potes, le jeu)")
-                    cap_micro = gr.Checkbox(value=rc0["capture_micro"], label="Mon micro")
-                with gr.Row():
-                    cap_secondes = gr.Slider(10, 120, value=rc0["capture_secondes"], step=5,
-                                             label="Secondes gardées en mémoire")
-                    cap_garder = gr.Textbox(value=rc0["capture_garder"], label="Raccourci : garder")
-                    cap_libre = gr.Textbox(value=rc0["capture_libre"], label="Raccourci : démarrer / arrêter")
-                bouton_cap_ok = gr.Button("✔ Appliquer")
-
-        with gr.Group(visible=direct_disponible()) as bloc_direct:
-            gr.Markdown("### 🎭 Parle en direct avec sa voix")
-            with gr.Row():
-                profil_direct = gr.Dropdown(lister_profils(), label="Parler avec la voix de", scale=2)
-                bouton_vd_on = gr.Button("🟢 Activer", variant="primary", scale=1)
-                bouton_vd_off = gr.Button("🔴 Arrêter", scale=1)
-            info_direct = gr.Markdown("Tu parles normalement : tes potes entendent sa voix, homme ou femme, "
-                                      "sans effet robot. 30 secondes de sa voix suffisent, sans entraînement.")
-            with gr.Row():
-                mode_ptt = gr.Radio(MODES_PTT, value=reglages().get("ptt_mode", MODES_PTT[0]),
-                                    label="Ta voix transformée", scale=3)
-                touche_ptt = gr.Textbox(value=reglages().get("ptt_touche", "souris4"), scale=1,
-                                        label="Touche à maintenir (ex. v, f8, alt, souris4)")
-            antibruit = gr.Radio(list(ANTIBRUIT), value=reglages().get("antibruit", "Doux (conseillé)"),
-                                 label="Antibruit du micro (ventilo, souffle, clavier) : agit avant la transformation")
-            etat_vd = gr.Markdown()
-        if not direct_disponible():
-            gr.Markdown("🎭 *La voix en direct a besoin d'une carte graphique NVIDIA ou AMD : relance installer.bat "
-                        "sur un PC équipé. En attendant : « 📢 Dire en jeu maintenant ».*")
         surveillance = gr.Timer(3)
 
-        gr.Markdown("### 🎛️ Mes sons")
-        with gr.Row():
-            page_sel = gr.Radio([TOUTES] + pages_existantes(), value=TOUTES, show_label=False, scale=3)
-            recherche = gr.Textbox(show_label=False, placeholder="🔍 Chercher un son…", scale=2)
+        # sous-onglets : chaque fonction à sa place, rien à faire défiler
+        with gr.Tabs():
+            with gr.Tab("🎛️ Soundboard"):
+                gr.Markdown("### 🎛️ Mes sons")
+                with gr.Row():
+                    page_sel = gr.Radio([TOUTES] + pages_existantes(), value=TOUTES, show_label=False, scale=3)
+                    recherche = gr.Textbox(show_label=False, placeholder="🔍 Chercher un son…", scale=2)
 
-        @gr.render(inputs=[pads_version, recherche, page_sel])
-        def grille(_version, filtre, page):
-            pads = [p for p in charger_pads() if (not filtre or filtre.lower() in p["nom"].lower())
-                    and (not page or page == TOUTES or page_de(p) == page)]
-            if not pads:
-                gr.Markdown("Aucun son ici : crée-en dans « 💬 Faire parler », ou importe-en plus bas.")
-                return
-            groupes = {}
-            for p in pads:
-                groupes.setdefault(page_de(p), []).append(p)
-            for nom_page in sorted(groupes, key=lambda s: (s != PAGE_DEFAUT, s.lower())):
-                if len(groupes) > 1:
-                    gr.Markdown(f"**{nom_page}**")
-                with gr.Row(equal_height=True):
-                    for p in groupes[nom_page]:
-                        etiquette = p["nom"][:42] + (f"  ·  {p['raccourci']}" if p.get("raccourci") else "")
-                        b = gr.Button(etiquette, min_width=180, scale=0, elem_classes=["pad"])
-                        b.click(lambda pid=p["id"]: sb.jouer(pid), None, etat_sb)
+                @gr.render(inputs=[pads_version, recherche, page_sel])
+                def grille(_version, filtre, page):
+                    pads = [p for p in charger_pads() if (not filtre or filtre.lower() in p["nom"].lower())
+                            and (not page or page == TOUTES or page_de(p) == page)]
+                    if not pads:
+                        gr.Markdown("Aucun son ici : crée-en dans « 💬 Faire parler », ou importe-en plus bas.")
+                        return
+                    groupes = {}
+                    for p in pads:
+                        groupes.setdefault(page_de(p), []).append(p)
+                    for nom_page in sorted(groupes, key=lambda s: (s != PAGE_DEFAUT, s.lower())):
+                        if len(groupes) > 1:
+                            gr.Markdown(f"**{nom_page}**")
+                        with gr.Row(equal_height=True):
+                            for p in groupes[nom_page]:
+                                etiquette = p["nom"][:42] + (f"  ·  {p['raccourci']}" if p.get("raccourci") else "")
+                                b = gr.Button(etiquette, min_width=180, scale=0, elem_classes=["pad"])
+                                b.click(lambda pid=p["id"]: sb.jouer(pid), None, etat_sb)
 
-        with gr.Accordion("✏️ Modifier mes sons (raccourcis, volume, import)", open=False):
-            pads_tab = gr.Dataframe(tableau_pads(), headers=["Nom", "Page", "Voix", "Raccourci", "Volume", "id"],
-                                    interactive=False, wrap=True)
-            with gr.Row():
-                pad_choix = gr.Dropdown(choix_pads(), label="Son")
-                pad_nom = gr.Textbox(label="Nom")
-                pad_raccourci = gr.Textbox(label="Raccourci (ex : ctrl+alt+1, f9)")
-                pad_volume = gr.Slider(0, 2, value=1.0, step=0.05, label="Volume de ce son")
-                pad_page = gr.Dropdown(pages_existantes(), value=PAGE_DEFAUT, allow_custom_value=True,
-                                       label="Page (choisis ou tape un nouveau nom)")
-            pad_apercu = gr.Audio(type="filepath", label="Aperçu")
-            with gr.Row():
-                bouton_pad_ok = gr.Button("💾 Enregistrer")
-                bouton_pad_del = gr.Button("🗑️ Supprimer")
-            msg_pad = gr.Markdown()
-            importer = gr.File(label="Importer d'autres sons (mp3, wav…)", file_count="multiple", height=110)
+                with gr.Accordion("✏️ Modifier mes sons (raccourcis, volume, import)", open=False):
+                    pads_tab = gr.Dataframe(tableau_pads(), headers=["Nom", "Page", "Voix", "Raccourci", "Volume", "id"],
+                                            interactive=False, wrap=True)
+                    with gr.Row():
+                        pad_choix = gr.Dropdown(choix_pads(), label="Son")
+                        pad_nom = gr.Textbox(label="Nom")
+                        pad_raccourci = gr.Textbox(label="Raccourci (ex : ctrl+alt+1, f9)")
+                        pad_volume = gr.Slider(0, 2, value=1.0, step=0.05, label="Volume de ce son")
+                        pad_page = gr.Dropdown(pages_existantes(), value=PAGE_DEFAUT, allow_custom_value=True,
+                                               label="Page (choisis ou tape un nouveau nom)")
+                    pad_apercu = gr.Audio(type="filepath", label="Aperçu")
+                    with gr.Row():
+                        bouton_pad_ok = gr.Button("💾 Enregistrer")
+                        bouton_pad_del = gr.Button("🗑️ Supprimer")
+                    msg_pad = gr.Markdown()
+                    importer = gr.File(label="Importer d'autres sons (mp3, wav…)", file_count="multiple", height=110)
 
-        with gr.Accordion("📱 Télécommande sur ton téléphone", open=False):
-            with gr.Row():
-                bouton_tel = gr.Button("Afficher le QR code")
-                bouton_code = gr.Button("🔄 Nouveau code")
-            msg_tel = gr.Markdown()
-            qr = gr.Image(show_label=False, height=240)
+                with gr.Accordion("📱 Télécommande sur ton téléphone", open=False):
+                    with gr.Row():
+                        bouton_tel = gr.Button("Afficher le QR code")
+                        bouton_code = gr.Button("🔄 Nouveau code")
+                    msg_tel = gr.Markdown()
+                    qr = gr.Image(show_label=False, height=240)
 
-        with gr.Accordion("📖 Discord et Call of Duty : la seule chose à régler", open=False):
-            gr.Markdown(
-                "Dans **Discord** (Paramètres → Voix et vidéo) et dans **Call of Duty** (Paramètres → Audio → "
-                "Chat vocal), choisis **CABLE Output** comme micro. C'est tout.\n\n"
-                "Encore plus simple : bouton « Réglages son de Windows » ci-dessous → onglet Enregistrement → "
-                "clic droit sur **CABLE Output** → « Définir en tant que périphérique par défaut ». "
-                "Tous les jeux l'utiliseront.\n\n"
-                "Dans Discord, mets la suppression de bruit sur **Aucune** ou **Standard**, sinon les sons sont "
-                "effacés. En jeu avec « Appuyer pour parler », garde la touche enfoncée pendant que Sosie parle.")
+            with gr.Tab("🎭 Voix en direct"):
+                with gr.Group(visible=direct_disponible()) as bloc_direct:
+                    gr.Markdown("### 🎭 Parle en direct avec sa voix")
+                    with gr.Row():
+                        profil_direct = gr.Dropdown(lister_profils(), label="Parler avec la voix de", scale=2)
+                        bouton_vd_on = gr.Button("🟢 Activer", variant="primary", scale=1)
+                        bouton_vd_off = gr.Button("🔴 Arrêter", scale=1)
+                    info_direct = gr.Markdown("Tu parles normalement : tes potes entendent sa voix, homme ou femme, "
+                                              "sans effet robot. 30 secondes de sa voix suffisent, sans entraînement.")
+                    with gr.Row():
+                        mode_ptt = gr.Radio(MODES_PTT, value=reglages().get("ptt_mode", MODES_PTT[0]),
+                                            label="Ta voix transformée", scale=3)
+                        touche_ptt = gr.Textbox(value=reglages().get("ptt_touche", "souris4"), scale=1,
+                                                label="Touche à maintenir (ex. v, f8, alt, souris4)")
+                    antibruit = gr.Radio(list(ANTIBRUIT), value=reglages().get("antibruit", "Doux (conseillé)"),
+                                         label="Antibruit du micro (ventilo, souffle, clavier) : agit avant la transformation")
+                    etat_vd = gr.Markdown()
+                if not direct_disponible():
+                    gr.Markdown("🎭 *La voix en direct a besoin d'une carte graphique NVIDIA ou AMD : relance installer.bat "
+                                "sur un PC équipé. En attendant : « 📢 Dire en jeu maintenant ».*")
 
-        with gr.Accordion("🧭 Assistant audio et réglages (tout est détecté automatiquement)", open=False):
-            gr.Markdown("**1.** Vérifie les 3 appareils ci-dessous.  **2.** « Tester mon micro ».  "
-                        "**3.** « Son de test » : la barre de **CABLE Output** doit bouger dans Discord ou le jeu.")
-            with gr.Row():
-                entree_micro = gr.Dropdown([], label="🎤 Ton micro")
-                sortie_ecoute = gr.Dropdown([], label="🎧 Ton casque")
-                sortie_micro = gr.Dropdown([], label="🔌 Micro virtuel (CABLE Input)")
-            with gr.Row():
-                actualiser = gr.Button("🔎 Détecter à nouveau")
-                bouton_test_micro = gr.Button("🎤 Tester mon micro")
-                bouton_bip = gr.Button("🔊 Son de test")
-                bouton_windows = gr.Button("⚙️ Réglages son de Windows")
-            etat_appareils = gr.Markdown()
-            with gr.Row():
-                usage_sb = gr.Dropdown(DESTINATIONS, value=usage_actuel(), label="Où tu diffuses tes sons")
-                arret = gr.Textbox(value=reglages().get("arret", "ctrl+alt+0"), label="Touche d'arrêt d'urgence")
-                vol_micro = gr.Slider(0, 2, value=reglages().get("volume_micro", 1.0), step=0.05, label="Volume de ta voix")
-                vol_ecoute = gr.Slider(0, 1.5, value=reglages().get("volume_ecoute", 0.6), step=0.05,
-                                       label="Volume dans ton casque")
-            latence = gr.Slider(120, 500, value=250, step=10,
-                                label="Voix en direct : délai (plus bas = plus réactif, plus haut = plus stable)")
-            demarrage_auto = gr.Checkbox(value=reglages().get("demarrage_auto", True),
-                                         label="Activer le son en jeu tout seul au lancement de Sosie")
+            with gr.Tab("⌨️ Taper pour parler"):
+                gr.Markdown("En plein jeu, appuie sur le raccourci : une petite case s'ouvre par-dessus le jeu. "
+                            "Tape ta phrase, **Entrée** : la voix choisie la dit dans Discord ou dans le jeu, et tu "
+                            "reviens au jeu. **Échap** ferme, **↑** reprend une phrase précédente. "
+                            "*Si ton jeu est en plein écran exclusif, passe-le en « fenêtré sans bordure » pour voir la case.*")
+                r_t = reglages()
+                with gr.Row():
+                    taper_actif = gr.Checkbox(value=r_t.get("taper_actif", True), label="Activé")
+                    taper_voix = gr.Dropdown(lister_profils(), value=_voix_taper() or None, label="Voix utilisée", scale=2)
+                    taper_raccourci = gr.Textbox(value=r_t.get("taper_raccourci", "ctrl+alt+t"), label="Raccourci")
+                    bouton_taper_ok = gr.Button("✔ Appliquer")
+                etat_taper = gr.Markdown(ui_etat_taper())
+
+            with gr.Tab("⏺ Enregistrer"):
+                texte_capture = gr.Markdown(_texte_capture())
+                etat_capture = gr.Markdown(capture.etat())
+                with gr.Row():
+                    bouton_cap_garder = gr.Button("💾 Garder les dernières secondes", variant="primary")
+                    bouton_cap_libre = gr.Button("⏺ Démarrer / ⏹ Arrêter un enregistrement")
+                cherche_capture = gr.Textbox(show_label=False,
+                                             placeholder="🔍 Retrouver un extrait par ce qui a été dit (ex. « t'es mort »)")
+                with gr.Row():
+                    liste_captures = gr.Dropdown(choix_captures(), label="Mes enregistrements (le plus récent en haut)",
+                                                 value=None, scale=2)
+                    ecoute_capture = gr.Audio(type="filepath", label="Écoute", scale=2)
+                texte_capture_lu = gr.Markdown()
+                with gr.Row():
+                    bouton_cap_pad = gr.Button("➕ Ajouter à ma soundboard", size="sm")
+                    bouton_cap_voix = gr.Button("🎤 Créer une voix avec", size="sm")
+                    bouton_cap_vc = gr.Button("🎭 Changer la voix dedans", size="sm")
+                    bouton_cap_suppr = gr.Button("🗑️ Supprimer", size="sm")
+                msg_capture = gr.Markdown()
+                nb_captures = gr.State(len(lister_captures()))
+                with gr.Accordion("Réglages de l'enregistrement", open=False):
+                    rc0 = reglages_capture()
+                    with gr.Row():
+                        cap_active = gr.Checkbox(value=rc0["capture_active"], label="Capture rapide active")
+                        cap_pc = gr.Checkbox(value=rc0["capture_pc"], label="Le son du PC (tes potes, le jeu)")
+                        cap_micro = gr.Checkbox(value=rc0["capture_micro"], label="Mon micro")
+                    with gr.Row():
+                        cap_secondes = gr.Slider(10, 120, value=rc0["capture_secondes"], step=5,
+                                                 label="Secondes gardées en mémoire")
+                        cap_garder = gr.Textbox(value=rc0["capture_garder"], label="Raccourci : garder")
+                        cap_libre = gr.Textbox(value=rc0["capture_libre"], label="Raccourci : démarrer / arrêter")
+                    bouton_cap_ok = gr.Button("✔ Appliquer")
+
+            with gr.Tab("⚙️ Réglages"):
+                bouton_relancer = gr.Button("🔄 Relancer le son (si plus rien ne passe)", size="sm")
+                with gr.Accordion("📖 Discord et Call of Duty : la seule chose à régler", open=False):
+                    gr.Markdown(
+                        "Dans **Discord** (Paramètres → Voix et vidéo) et dans **Call of Duty** (Paramètres → Audio → "
+                        "Chat vocal), choisis **CABLE Output** comme micro. C'est tout.\n\n"
+                        "Encore plus simple : bouton « Réglages son de Windows » ci-dessous → onglet Enregistrement → "
+                        "clic droit sur **CABLE Output** → « Définir en tant que périphérique par défaut ». "
+                        "Tous les jeux l'utiliseront.\n\n"
+                        "Dans Discord, mets la suppression de bruit sur **Aucune** ou **Standard**, sinon les sons sont "
+                        "effacés. En jeu avec « Appuyer pour parler », garde la touche enfoncée pendant que Sosie parle.")
+
+                with gr.Accordion("🧭 Assistant audio et réglages (tout est détecté automatiquement)", open=False):
+                    gr.Markdown("**1.** Vérifie les 3 appareils ci-dessous.  **2.** « Tester mon micro ».  "
+                                "**3.** « Son de test » : la barre de **CABLE Output** doit bouger dans Discord ou le jeu.")
+                    with gr.Row():
+                        entree_micro = gr.Dropdown([], label="🎤 Ton micro")
+                        sortie_ecoute = gr.Dropdown([], label="🎧 Ton casque")
+                        sortie_micro = gr.Dropdown([], label="🔌 Micro virtuel (CABLE Input)")
+                    with gr.Row():
+                        actualiser = gr.Button("🔎 Détecter à nouveau")
+                        bouton_test_micro = gr.Button("🎤 Tester mon micro")
+                        bouton_bip = gr.Button("🔊 Son de test")
+                        bouton_windows = gr.Button("⚙️ Réglages son de Windows")
+                    etat_appareils = gr.Markdown()
+                    with gr.Row():
+                        usage_sb = gr.Dropdown(DESTINATIONS, value=usage_actuel(), label="Où tu diffuses tes sons")
+                        arret = gr.Textbox(value=reglages().get("arret", "ctrl+alt+0"), label="Touche d'arrêt d'urgence")
+                        vol_micro = gr.Slider(0, 2, value=reglages().get("volume_micro", 1.0), step=0.05, label="Volume de ta voix")
+                        vol_ecoute = gr.Slider(0, 1.5, value=reglages().get("volume_ecoute", 0.6), step=0.05,
+                                               label="Volume dans ton casque")
+                    latence = gr.Slider(120, 500, value=250, step=10,
+                                        label="Voix en direct : délai (plus bas = plus réactif, plus haut = plus stable)")
+                    demarrage_auto = gr.Checkbox(value=reglages().get("demarrage_auto", True),
+                                                 label="Activer le son en jeu tout seul au lancement de Sosie")
+
 
     # ============================================================ ❔ AIDE
     with gr.Tab("❔ Aide"):
@@ -1251,11 +1323,10 @@ with gr.Blocks(title="Sosie") as app:
                                         mode_ptt, touche_ptt, antibruit],
                        etat_vd).then(_statut_html, None, statut)
     bouton_vd_off.click(ui_voix_direct_stop, None, etat_vd).then(_statut_html, None, statut)
-    surveillance.tick(ui_surveiller_direct, None, [etat_vd, statut])
-    surveillance.tick(ui_etat_taper, None, etat_taper)
+    surveillance.tick(ui_tick, nb_captures, [etat_vd, statut, etat_taper, etat_capture, liste_captures,
+                                             nb_captures, ecoute_capture], show_progress="hidden")
     taper_voix.focus(lambda v: gr.update(choices=lister_profils(), value=v), taper_voix, taper_voix)
     bouton_taper_ok.click(ui_appliquer_taper, [taper_actif, taper_voix, taper_raccourci], etat_taper)
-    surveillance.tick(ui_capture_tick, nb_captures, [etat_capture, liste_captures, nb_captures, ecoute_capture])
     bouton_cap_garder.click(ui_capture_garder, None, [msg_capture, liste_captures, ecoute_capture])
     bouton_cap_libre.click(ui_capture_libre, None, [msg_capture, liste_captures, ecoute_capture])
     liste_captures.change(lambda f: f, liste_captures, ecoute_capture).then(
