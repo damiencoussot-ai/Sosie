@@ -30,7 +30,7 @@ import soundfile as sf
 import torch
 
 from .journal import VERSION as VERSION_REPERE, filigrane, log, noter_generation
-from .texte_fr import decouper_phrases, mots, normaliser
+from .texte_fr import decouper_phrases, mots, normaliser, pause_apres
 
 RACINE = Path(__file__).resolve().parent.parent
 DOSSIER_VOIX = RACINE / "voix"
@@ -548,6 +548,8 @@ class Moteur:
     def __init__(self):
         self.appareil = choisir_appareil()
         self._tts = None
+        self.prises_faites = 0
+        self._conds = {}            # empreinte de chaque référence, calculée une fois (voir _conditions)
         self._whisper = None
         self._vc = None
         self.verrou = threading.RLock()
@@ -574,6 +576,8 @@ class Moteur:
     def _liberer(self, *noms: str):
         """Décharge des modèles de la mémoire de la carte graphique (petits PC : un gros modèle à la fois)."""
         import gc
+        if "_tts" in noms:
+            self._conds = {}
         for n in noms:
             if getattr(self, n, None) is not None:
                 setattr(self, n, None)
@@ -986,6 +990,15 @@ class Moteur:
             ress = float("nan")
         return transcription, intell, ress, len(wav16) / 16000
 
+    def _conditions(self, ref: Path):
+        """Empreinte de voix d'une référence pour Chatterbox, gardée en mémoire : avant, elle était
+        recalculée à chaque prise (lecture, encodeur de voix, jetons), environ 1 s perdue à chaque fois."""
+        cle = (str(ref), ref.stat().st_mtime)
+        if cle not in self._conds:
+            self.tts.prepare_conditionals(str(ref))
+            self._conds[cle] = self.tts.conds
+        return self._conds[cle]
+
     def _prises(self, profil: str, phrase: str, emotion: float, rythme: float, nb: int,
                 avec_rvc: bool, travail: Path, prefixe: str, progression=None, base_prog=0.0, part=1.0):
         refs = references(profil)
@@ -996,12 +1009,16 @@ class Moteur:
         for i in range(nb):
             if progression:
                 progression(base_prog + part * i / nb, desc=f"Prise {i+1}/{nb}")
+            t_prise = time.time()
             with self.verrou:
                 torch.manual_seed(graine + i)
+                self.tts.conds = self._conditions(refs[i % len(refs)])
                 wav = self.tts.generate(
-                    phrase, language_id="fr", audio_prompt_path=str(refs[i % len(refs)]),
+                    phrase, language_id="fr",
                     exaggeration=float(emotion), cfg_weight=float(rythme),
                 ).squeeze(0).cpu().numpy()
+            t_voix = time.time() - t_prise
+            self.prises_faites += 1
             brut = travail / f"{prefixe}brut_{i}.wav"
             sf.write(brut, wav, self.tts.sr)
             source = brut
@@ -1025,6 +1042,14 @@ class Moteur:
                      else "durée anormale (coupure ou bégaiement)" if note_duree < 0.35 else "")
             prises.append(Prise(f"{prefixe}{i+1}", str(final), transcription, round(intell, 3),
                                 round(ress, 3), round(duree, 2), round(score, 3), rejet))
+            log.info(f"prise {prefixe}{i+1} : voix {t_voix:.1f} s, total {time.time() - t_prise:.1f} s, "
+                     f"note {score:.2f}{' (' + rejet + ')' if rejet else ''}")
+            # Prise déjà excellente (tous les mots, bonne ressemblance, bonne durée) : inutile d'en faire
+            # d'autres. Le nombre de prises devient un maximum : souvent une seule suffit.
+            if not rejet and intell >= 0.95 and ress_norm >= 0.5 and note_duree >= 0.6:
+                if i + 1 < nb:
+                    log.info(f"prise {prefixe}{i+1} excellente : {nb - i - 1} prise(s) évitée(s)")
+                break
         prises.sort(key=lambda p: (p.rejet != "", -p.score))
         return prises, rvc_ok
 
@@ -1038,6 +1063,7 @@ class Moteur:
             raise ValueError("Écris ce qu'il doit dire.")
         travail = Path(tempfile.mkdtemp(prefix="sosie_"))
         t0 = time.time()
+        self.prises_faites = 0
         phrases = decouper_phrases(texte_lu)
 
         if len(phrases) == 1:
@@ -1051,7 +1077,7 @@ class Moteur:
                 rvc_ok |= ok
                 details.append(p[0])
                 a, _ = librosa.load(p[0].fichier, sr=SR_SORTIE)
-                morceaux += [a, np.zeros(int(0.28 * SR_SORTIE), dtype=np.float32)]
+                morceaux += [a, np.zeros(int(pause_apres(ph) * SR_SORTIE), dtype=np.float32)]
             final = travail / "assemblage.wav"
             sf.write(final, finaliser(np.concatenate(morceaux[:-1]), SR_SORTIE), SR_SORTIE)
             moy = lambda attr: round(float(np.mean([getattr(d, attr) for d in details])), 3)
@@ -1063,7 +1089,8 @@ class Moteur:
 
         noter_generation("phrase", profil, texte, usage, prises[0].fichier, score=prises[0].score)
         valides = sum(1 for p in prises if not p.rejet)
-        bilan = (f"{len(phrases)} phrase(s) · {nb_prises} prises chacune · {time.time()-t0:.0f} s sur "
+        bilan = (f"{len(phrases)} phrase(s) · {self.prises_faites} prise(s) "
+                 f"(au plus {nb_prises} par phrase) · {time.time()-t0:.0f} s sur "
                  f"{self.appareil.upper()} · RVC {'appliqué' if rvc_ok else 'non appliqué'} · {valides} valide(s)")
         if prises[0].rejet:
             bilan += "\nRésultat imparfait : relance, ou reformule la phrase plus simplement."

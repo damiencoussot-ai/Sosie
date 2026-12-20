@@ -89,6 +89,12 @@ def mots(texte: str) -> list[str]:
     return re.findall(r"[a-z]+", t)
 
 
+def pause_apres(phrase: str) -> float:
+    """Silence naturel après une phrase, selon sa fin (avant : toujours 0,28 s, effet « lecture »)."""
+    fin = phrase.rstrip()[-1:] if phrase.strip() else ""
+    return {"…": 0.55, "?": 0.42, "!": 0.36, ".": 0.38, ",": 0.18, ";": 0.3, ":": 0.3}.get(fin, 0.25)
+
+
 def decouper_phrases(texte: str, min_car: int = 25) -> list[str]:
     """Coupe un texte long en phrases. Les modèles perdent en naturel au-delà
     d'une vingtaine de mots : on génère chaque phrase à part, puis on assemble.
