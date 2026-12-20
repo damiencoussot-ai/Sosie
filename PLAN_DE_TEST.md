@@ -52,6 +52,12 @@ En cas de problème : onglet ❔ Aide → « Préparer le rapport » → copie-l
 
 14s. Voix en direct, « M'entendre dans le casque » décoché puis réactivé : plus d'écho dans le casque, et tes potes t'entendent toujours ? Le curseur de volume change le retour sans couper la voix ? ___
 
+## D quinquies. Nouveautés 1.4 (voix entraînée)
+14t. 🎓 Entraîner une voix de 10 min ou plus : la barre avance (passage N/M, heure de fin), « Annuler » arrête vraiment (plus de Python qui tourne dans le Gestionnaire des tâches) ? ___
+14u. Voix en direct avec la voix entraînée : le message dit « voix entraînée 🎓 » ; ressemblance, naturel, délai ? ___
+14v. Réglage fin : hauteur et fidélité changent pendant que tu parles, sans coupure ; « 🎙️ Essayer » joue ta voix puis la sienne ? ___
+14w. Faire parler avec une voix entraînée : le résultat sonne plus comme ton pote qu'avant ? Combien de secondes en tout ? ___
+
 ## E. Récupération
 17. Ferme Sosie pendant la voix en direct : le micro est-il libéré tout de suite ? Relance : tout redémarre ? ___
 

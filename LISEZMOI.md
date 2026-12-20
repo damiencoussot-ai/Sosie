@@ -50,6 +50,14 @@ Pour les curieux : le moteur se trouve dans `%LOCALAPPDATA%\Programs\Sosie\moteu
 - **Assistant du premier lancement** : 3 écrans (le micro virtuel VB-Cable, ta première voix, le réglage de Discord avec un schéma).
 - **Mode 😊 Simple / 🛠️ Expert** (en haut à droite) : en simple, seulement l'essentiel ; en expert, tous les réglages (latence, seuils, périphériques, puissance…).
 
+## Nouveautés 1.4 : la voix en direct vraiment réaliste
+
+- **🎓 Entraîner une voix** (onglet 🎤 Voix) : Sosie apprend vraiment la voix de ton pote à partir de tous ses passages, au lieu de la copier à la volée. Il faut **au moins 3 minutes de son, 10 ou plus pour un rendu bluffant**. Compte 30 min à 1 h sur une bonne carte graphique ; bouton ⏹ Annuler disponible.
+- Une fois entraînée, **la voix en direct l'utilise automatiquement** : timbre bien plus fidèle, plus naturel, et souvent moins de décalage. « Faire parler » passe aussi le résultat par la voix entraînée.
+- **Réglage fin en direct** (🎮 En jeu → Voix en direct) : hauteur et fidélité du timbre, changées pendant que tu parles, sans couper. Bouton « 🎙️ Essayer » : tu parles 6 secondes et tu entends le rendu, sans passer par Discord.
+- **Écoute Discord de 1, 3 ou 5 minutes** : pour réunir vite les 10 minutes conseillées (crée la voix avec le même prénom à chaque fois, les passages s'ajoutent).
+- **Phrases plus rapides** : l'empreinte de la voix est gardée en mémoire, et Sosie s'arrête dès qu'une prise est excellente (le nombre de prises devient un maximum). Pauses plus naturelles entre les phrases.
+
 ## Nouveautés 1.3.7
 
 - **Fini la voix en direct saturée** : le modèle sortait parfois trop fort, et Windows écrêtait le son. Sosie règle maintenant le volume de la voix transformée tout seul (niveau régulier, aucune crête au-delà du maximum, transitions douces).
