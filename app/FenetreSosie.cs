@@ -133,6 +133,7 @@ namespace Sosie
             try
             {
                 Show();
+                if (web != null && !web.Visible && !ecran.Visible) web.Visible = true;   // réveille la page
                 if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
                 Activate();
                 BringToFront();
@@ -165,6 +166,7 @@ namespace Sosie
         private void CacherDansIcone()
         {
             Hide();
+            MettreEnVeille();
             string repere = Path.Combine(Chemins.Donnees, "icone_expliquee.txt");
             if (File.Exists(repere)) return;
             icone.Bulle("Sosie continue à côté de l'horloge",
@@ -175,6 +177,20 @@ namespace Sosie
                 File.WriteAllText(repere, DateTime.Now.ToString("s"));
             }
             catch (Exception e) { Journal.Erreur(e); }
+        }
+
+        /// <summary>Fenêtre cachée : la page est mise en veille (plus de dessin ni de calcul côté page) pour laisser
+        /// toute la puissance au jeu. La soundboard, la voix et les raccourcis tournent dans le moteur : ils continuent.
+        /// La page se réveille d'elle-même quand la fenêtre réapparaît.</summary>
+        private async void MettreEnVeille()
+        {
+            try
+            {
+                if (web?.CoreWebView2 == null) return;
+                web.Visible = false;
+                await web.CoreWebView2.TrySuspendAsync();
+            }
+            catch (Exception e) { Journal.Ecrire("Mise en veille de la page impossible : " + e.Message); }
         }
 
         private void QuitterDepuisIcone()

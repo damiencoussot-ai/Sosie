@@ -47,7 +47,7 @@ def _nombre(n: str) -> str:
 
 
 def normaliser(texte: str, prononciations: dict | None = None) -> str:
-    t = unicodedata.normalize("NFC", texte).strip()
+    t = unicodedata.normalize("NFC", texte or "").strip()
 
     # 1. Dictionnaire de l'utilisateur (mots entiers, insensible à la casse)
     for mot, dit in (prononciations if prononciations is not None else charger_prononciations()).items():

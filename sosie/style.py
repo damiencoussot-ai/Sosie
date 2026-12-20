@@ -91,7 +91,8 @@ def _theme():
 THEME = _theme()
 
 CSS = f"""
-/* Fond : halos lumineux qui respirent doucement */
+/* Fond : halos lumineux, FIXES. (Avant : animés en continu, avec un flou derrière chaque panneau :
+   la carte graphique redessinait toute la page en permanence, ce qui ralentissait l'interface et le jeu.) */
 body, .gradio-container {{ background: {NUIT} !important; }}
 body::before {{
   content: ""; position: fixed; inset: -20%; z-index: 0; pointer-events: none;
@@ -99,14 +100,12 @@ body::before {{
     radial-gradient(40% 35% at 15% 10%, rgba(34,211,238,.16), transparent 70%),
     radial-gradient(35% 30% at 90% 20%, rgba(139,92,246,.16), transparent 70%),
     radial-gradient(45% 40% at 50% 110%, rgba(34,211,238,.10), transparent 70%);
-  animation: respire 14s ease-in-out infinite alternate;
 }}
-@keyframes respire {{ from {{ transform: translateY(0) scale(1); }} to {{ transform: translateY(-2%) scale(1.04); }} }}
 .gradio-container {{ position: relative; z-index: 1; max-width: 1180px !important; margin: 0 auto !important; }}
 footer {{ display: none !important; }}
 
-/* Panneaux en verre */
-.block, .form, .panel {{ backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }}
+/* Panneaux : effet verre obtenu par une teinte (aucun flou en temps réel, beaucoup plus léger) */
+.block, .form, .panel {{ backdrop-filter: none !important; }}
 
 /* Onglets façon barre de navigation */
 .tab-wrapper, [role="tablist"] {{ border: 0 !important; gap: 6px; }}

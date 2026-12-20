@@ -227,13 +227,17 @@ class TempsReel:
                 if ligne:
                     self.lignes.append(ligne)
                     del self.lignes[:-200]          # garde seulement les dernières lignes
-                    if ligne.startswith("ERREUR") or "Error" in ligne:
+                    if ligne.startswith("ERREUR") or ("Error" in ligne and not ligne.startswith("ALERTE")):
                         log.error("temps réel : " + ligne)
                     elif ligne.startswith("ALERTE micro_sature"):
                         self.alerte = ("⚠️ Ton micro sature (il arrive trop fort) : baisse son gain à la source "
                                        "(application de la GoXLR, ou Windows → Son → micro → Niveaux). "
                                        "Une voix qui entre saturée ressort saturée.")
                         log.warning("voix en direct : micro saturé à l'entrée")
+                    elif ligne.startswith("ALERTE ecoute_indisponible"):
+                        self.alerte = ("🎧 Le retour dans ton casque n'a pas pu s'ouvrir (casque débranché ou "
+                                       "occupé) : ta voix transformée part quand même chez tes potes.")
+                        log.warning("voix en direct : " + ligne)
                     elif ligne.startswith("PRET"):
                         log.info(f"voix en direct « {profil} » : {ligne}")
         threading.Thread(target=lire, daemon=True).start()

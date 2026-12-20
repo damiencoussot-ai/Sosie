@@ -300,20 +300,40 @@ class Soundboard:
         except Exception:
             extra = None
 
+        def ouvrir(classe, index, canaux, rappel):
+            """Faible latence d'abord ; si le pilote refuse, latence normale (un peu plus de délai, mais ça marche)."""
+            derniere = None
+            for latence in ("low", "high"):
+                try:
+                    flux = classe(device=index, extra_settings=extra, samplerate=SR, channels=canaux, blocksize=BLOC,
+                                  dtype="float32", latency=latence, callback=rappel)
+                    flux.start()
+                    return flux
+                except Exception as e:
+                    derniere = e
+            raise derniere
+
+        avertissements = []
         try:
-            self.flux.append(sd.OutputStream(device=i_cable, extra_settings=extra, samplerate=SR, channels=2, blocksize=BLOC,
-                                             dtype="float32", latency="low", callback=rappel_cable))
-            if i_casque is not None and i_casque != i_cable:
-                self.flux.append(sd.OutputStream(device=i_casque, extra_settings=extra, samplerate=SR, channels=2, blocksize=BLOC,
-                                                 dtype="float32", latency="low", callback=rappel_casque))
-            if i_micro is not None:
-                self.flux.append(sd.InputStream(device=i_micro, extra_settings=extra, samplerate=SR, channels=1, blocksize=BLOC,
-                                                dtype="float32", latency="low", callback=rappel_micro))
-            for f in self.flux:
-                f.start()
+            # VB-Cable est indispensable : sans lui, rien ne part dans Discord
+            self.flux.append(ouvrir(sd.OutputStream, i_cable, 2, rappel_cable))
         except Exception as e:
             self.arreter()
-            return f"Impossible d'ouvrir le son : {e}"
+            return f"Impossible d'ouvrir le micro virtuel (CABLE Input) : {e}"
+        # le casque et le micro sont un plus : s'ils refusent (débranchés, occupés), le reste marche quand même
+        if i_casque is not None and i_casque != i_cable:
+            try:
+                self.flux.append(ouvrir(sd.OutputStream, i_casque, 2, rappel_casque))
+            except Exception as e:
+                log.warning(f"casque non ouvert : {e}")
+                avertissements.append("🎧 ton casque n'a pas pu s'ouvrir : tu n'entendras pas les sons, tes potes oui")
+        if i_micro is not None:
+            try:
+                self.flux.append(ouvrir(sd.InputStream, i_micro, 1, rappel_micro))
+            except Exception as e:
+                log.warning(f"micro non ouvert : {e}")
+                avertissements.append("🎤 ton micro n'a pas pu s'ouvrir : seuls les sons partent")
+                i_micro = None
 
         self.i_micro = i_micro
         self.peripheriques_choisis = (sortie_micro, sortie_ecoute, entree_micro)
@@ -327,6 +347,8 @@ class Soundboard:
                    + (" · 🔴 ta voix passe aussi" if self.micro_en_direct else " · ta voix ne passe pas (sons seulement)"))
         if refuses:
             message += f"\n⚠️ Raccourcis non reconnus : {', '.join(refuses)}"
+        for a in avertissements:
+            message += f"\n⚠️ {a}"
         return message
 
     def arreter(self) -> str:

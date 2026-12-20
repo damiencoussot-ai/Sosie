@@ -20,3 +20,6 @@ deps_ok.txt
 Sosie-Setup-*.exe
 Sosie-Setup-*.sha256
 outils/
+applio/
+isolation_processeur.txt
+isolation_en_panne.txt

@@ -65,6 +65,44 @@ def _torch_load_compatible(torch):
     torch.load = charger
 
 
+def candidats(sd, nom: str, entree: bool) -> list[tuple[int, bool]]:
+    """Tous les périphériques qui portent ce nom, le meilleur d'abord : (index, est_wasapi)."""
+    apis = sd.query_hostapis()
+    trouves = []
+    for i, d in enumerate(sd.query_devices()):
+        if (d["max_input_channels"] if entree else d["max_output_channels"]) <= 0:
+            continue
+        wasapi = "WASAPI" in apis[d["hostapi"]]["name"]
+        if d["name"] == nom:
+            trouves.append((0 if wasapi else 1, i, wasapi))
+        elif nom and (nom in d["name"] or d["name"] in nom):
+            trouves.append((2 if wasapi else 3, i, wasapi))
+    return [(i, w) for _, i, w in sorted(trouves)]
+
+
+def ouvrir(sd, nom: str, entree: bool, **reglages):
+    """Ouvre le flux sur le premier périphérique de ce nom qui accepte : si la version WASAPI refuse
+    (périphérique occupé, format refusé, « Invalid device »), on essaie les autres (MME, DirectSound).
+    Les réglages WASAPI ne sont donnés qu'à un périphérique WASAPI."""
+    essais = candidats(sd, nom, entree)
+    if not essais:
+        raise ValueError(f"Périphérique introuvable : {nom}")
+    derniere = None
+    for index, wasapi in essais:
+        extra = None
+        if wasapi:
+            try:
+                extra = sd.WasapiSettings(auto_convert=True)
+            except Exception:
+                extra = None
+        try:
+            classe = sd.InputStream if entree else sd.OutputStream
+            return classe(device=index, extra_settings=extra, **reglages)
+        except Exception as e:
+            derniere = e
+    raise RuntimeError(f"{nom} refuse de s'ouvrir ({derniere})")
+
+
 def trouver(sd, nom: str, entree: bool):
     apis = sd.query_hostapis()
     candidats = []
@@ -423,13 +461,10 @@ def main():
         conv, sr, bloc_s, info = charger_seedvc(cfg)
 
     # Flux séparés : micro -> file -> conversion -> file -> micro virtuel (+ casque)
-    i_in = trouver(sd, cfg["micro"], True)
-    i_out = trouver(sd, cfg["sortie"], False)
-    i_mon = trouver(sd, cfg["ecoute"], False) if cfg.get("ecoute") else None
-    try:
-        extra = sd.WasapiSettings(auto_convert=True)
-    except Exception:
-        extra = None
+    trouver(sd, cfg["micro"], True)                # message clair tout de suite si un nom a disparu
+    trouver(sd, cfg["sortie"], False)
+    ecoute_voulue = bool(cfg.get("ecoute"))
+    i_mon = True if ecoute_voulue else None        # passe à None si le casque refuse de s'ouvrir
     a_traiter, a_jouer, a_ecouter = queue.Queue(maxsize=3), queue.Queue(maxsize=3), queue.Queue(maxsize=3)
     # volume du retour dans le casque : modifiable en direct (« ecoute 0.4 », 0 = muet)
     volume_ecoute = [max(0.0, min(1.5, float(cfg.get("volume_ecoute", 0.6))))]
@@ -509,13 +544,18 @@ def main():
                 pousser(a_ecouter, sortie)
     threading.Thread(target=travail, daemon=True).start()
 
-    flux = [sd.InputStream(device=i_in, samplerate=sr, channels=1, blocksize=conv.block, dtype="float32",
-                           extra_settings=extra, callback=rappel_micro),
-            sd.OutputStream(device=i_out, samplerate=sr, channels=2, blocksize=conv.block, dtype="float32",
-                            extra_settings=extra, callback=lecteur(a_jouer, 1.0))]
-    if i_mon is not None:
-        flux.append(sd.OutputStream(device=i_mon, samplerate=sr, channels=2, blocksize=conv.block,
-                                    dtype="float32", extra_settings=extra, callback=lecteur(a_ecouter, volume_ecoute)))
+    flux = [ouvrir(sd, cfg["micro"], True, samplerate=sr, channels=1, blocksize=conv.block, dtype="float32",
+                   callback=rappel_micro),
+            ouvrir(sd, cfg["sortie"], False, samplerate=sr, channels=2, blocksize=conv.block, dtype="float32",
+                   callback=lecteur(a_jouer, 1.0))]
+    if ecoute_voulue:
+        try:
+            flux.append(ouvrir(sd, cfg["ecoute"], False, samplerate=sr, channels=2, blocksize=conv.block,
+                               dtype="float32", callback=lecteur(a_ecouter, volume_ecoute)))
+        except Exception as e:
+            # le retour dans le casque n'est qu'un confort : la voix part quand même chez les potes
+            i_mon = None
+            print(f"ALERTE ecoute_indisponible {e}", flush=True)
     for f in flux:
         f.start()
     print(f"PRET {info}", flush=True)

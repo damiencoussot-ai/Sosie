@@ -50,6 +50,14 @@ Pour les curieux : le moteur se trouve dans `%LOCALAPPDATA%\Programs\Sosie\moteu
 - **Assistant du premier lancement** : 3 écrans (le micro virtuel VB-Cable, ta première voix, le réglage de Discord avec un schéma).
 - **Mode 😊 Simple / 🛠️ Expert** (en haut à droite) : en simple, seulement l'essentiel ; en expert, tous les réglages (latence, seuils, périphériques, puissance…).
 
+## Nouveautés 1.4.1 : plus fluide, plus solide
+
+- **Interface bien plus légère** : le fond n'est plus animé et les panneaux ne sont plus floutés en temps réel (la carte graphique redessinait toute la page en permanence, ce qui ralentissait aussi le jeu). Même look, beaucoup moins de calcul.
+- **Plus de voile qui clignote à chaque clic** : seules les opérations longues (analyse, phrases, changement de voix, entraînement…) affichent la grande barre ; les autres boutons répondent avec un petit indicateur discret.
+- **Fenêtre cachée près de l'horloge = page en veille** : toute la puissance va au jeu ; la soundboard, la voix et les raccourcis continuent.
+- **Son plus robuste** : si ton casque ou ton micro refuse de s'ouvrir (débranché, occupé par une autre appli), la soundboard et la voix en direct marchent quand même, avec un message clair. Un périphérique qui refuse en WASAPI est réessayé autrement (MME, DirectSound), et en latence normale si la faible latence est refusée.
+- Mode 🛠️ Expert en une simple case. Correctifs de cas limites (texte vide, etc.) trouvés par un audit automatique de toutes les fonctions de l'interface.
+
 ## Nouveautés 1.4 : la voix en direct vraiment réaliste
 
 - **🎓 Entraîner une voix** (onglet 🎤 Voix) : Sosie apprend vraiment la voix de ton pote à partir de tous ses passages, au lieu de la copier à la volée. Il faut **au moins 3 minutes de son, 10 ou plus pour un rendu bluffant**. Compte 30 min à 1 h sur une bonne carte graphique ; bouton ⏹ Annuler disponible.

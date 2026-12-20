@@ -23,7 +23,7 @@ from .style import CSS, THEME, entete
 from .soundboard import (Soundboard, ajouter_pad, charger_pads, modifier_pad,
                          reglages, sauver_reglages, supprimer_pad)
 from .telecommande import Telecommande
-from .temps_reel import PoussePourParler, TempsReel, demi_tons_auto, mesurer_ma_voix, modele_rvc, moteur_direct, seedvc_disponible
+from .temps_reel import PoussePourParler, TempsReel, demi_tons_auto, mesurer_ma_voix, moteur_direct, seedvc_disponible
 
 moteur = Moteur()
 from .puissance import NIVEAUX, appliquer_priorite  # noqa: E402
@@ -740,7 +740,7 @@ def ui_reglages_windows():
 
 
 def direct_disponible() -> bool:
-    return seedvc_disponible() or any(modele_rvc(p) for p in lister_profils())
+    return seedvc_disponible() or any(moteur_direct(p) for p in lister_profils())
 
 
 def ui_profil_direct(profil):
@@ -1261,7 +1261,7 @@ def mode_expert() -> bool:
 
 
 def ui_mode_affichage(choix, nb_composants: int):
-    expert = choix == MODES_AFFICHAGE[1]
+    expert = choix is True or choix == MODES_AFFICHAGE[1]
     if choix is not None:
         sauver_reglages({**reglages(), "mode_affichage": "expert" if expert else "simple"})
     return [gr.update(visible=expert) for _ in range(nb_composants)]
@@ -1498,8 +1498,8 @@ with gr.Blocks(title="Sosie") as app:
     gr.HTML(entete(diagnostic()))
     with gr.Row(equal_height=False):
         bouton_mode_jeu = gr.Button("🎮 Mode jeu : tout activer", variant="primary", size="lg", scale=4)
-        mode_affichage = gr.Radio(MODES_AFFICHAGE, value=MODES_AFFICHAGE[1 if mode_expert() else 0], show_label=False,
-                                  scale=1, min_width=230, container=False)
+        mode_affichage = gr.Checkbox(value=mode_expert(), label="🛠️ Expert : tous les réglages", scale=1,
+                                     min_width=200, container=False)
     msg_mode_jeu = gr.Markdown()
     statut = gr.HTML()
 
@@ -1543,7 +1543,7 @@ with gr.Blocks(title="Sosie") as app:
             msg_essai = gr.Markdown()
             with gr.Group():
                 gr.Markdown("### 🎧 La voix d'un pote, pendant que vous êtes sur Discord\n"
-                            "Un clic : Sosie écoute l'appel **une minute** pendant que ton pote parle (il raconte sa "
+                            "Un clic : Sosie écoute l'appel (**1, 3 ou 5 minutes**) pendant que ton pote parle (il raconte sa "
                             "journée, il lit un texte). Coupe ton micro et ne lance pas de sons pendant ce temps. "
                             "Ensuite, Sosie analyse tout seul : il ne reste qu'à choisir sa voix, son prénom et son accord, "
                             "juste en dessous.")
@@ -2068,6 +2068,25 @@ with gr.Blocks(title="Sosie") as app:
     bouton_journal.click(effacer_journal, None, msg_journal)
     bouton_micro_on.click(lambda: ui_micro_mixe(True), None, [etat_micro, statut, bouton_micro_on, bouton_micro_off])
     bouton_micro_off.click(lambda: ui_micro_mixe(False), None, [etat_micro, statut, bouton_micro_on, bouton_micro_off])
+
+
+# Opérations longues : barre d'avancement complète sur leur zone de résultat. Toutes les autres
+# (boutons, listes, réglages) : petit indicateur discret, sans voile qui clignote sur la page à chaque clic.
+OPERATIONS_LONGUES = {"ui_analyser", "ui_generer", "ui_changer", "ui_discord_ecouter", "ui_entrainer", "ui_voix_essai",
+                      "ui_lot", "ui_direct", "ui_regrouper", "ui_creer", "ui_essai_rendu", "ui_importer"}
+
+
+def regler_fluidite():
+    for bf in app.fns.values():
+        nom = getattr(bf.fn, "__name__", "")
+        if nom == "ui_tick":
+            continue
+        if nom not in OPERATIONS_LONGUES and bf.show_progress == "full":
+            bf.show_progress = "minimal"
+    app.config = app.get_config_file()
+
+
+regler_fluidite()
 
 
 def main():
