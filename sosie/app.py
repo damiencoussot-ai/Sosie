@@ -30,8 +30,11 @@ capture = CaptureRapide()
 
 def _transcrire_capture(fichier: str) -> str:
     from .moteur import audio_whisper
-    segs, _ = moteur.whisper.transcribe(audio_whisper(fichier), language="fr", beam_size=1, vad_filter=True)
-    return " ".join(s.text.strip() for s in segs)
+    audio = audio_whisper(fichier)
+    # chacun son tour avec les générations : jamais deux gros calculs en même temps sur le processeur
+    with moteur.verrou:
+        segs, _ = moteur.whisper.transcribe(audio, language="fr", beam_size=1, vad_filter=True)
+        return " ".join(s.text.strip() for s in segs)
 
 
 transcripteur = Transcripteur(_transcrire_capture)

@@ -436,7 +436,10 @@ class Moteur:
         if self._whisper is None:
             from faster_whisper import WhisperModel
             # faster-whisper ne gère pas les GPU AMD ; le processeur suffit.
-            self._whisper = WhisperModel(config().get("whisper", "small"), device="cpu", compute_type="int8")
+            # la moitié des cœurs au plus : le jeu, Discord et la soundboard gardent de quoi tourner
+            coeurs = max(2, (os.cpu_count() or 4) // 2)
+            self._whisper = WhisperModel(config().get("whisper", "small"), device="cpu", compute_type="int8",
+                                         cpu_threads=coeurs, num_workers=1)
         return self._whisper
 
     def _embeds(self, wavs16k: list[np.ndarray]) -> np.ndarray:
@@ -773,7 +776,7 @@ class Moteur:
 
     def noter(self, fichier: Path, texte_attendu: str, profil: str) -> tuple[str, float, float, float]:
         with self.verrou:
-            segs, _ = self.whisper.transcribe(audio_whisper(fichier), language="fr", beam_size=5)
+            segs, _ = self.whisper.transcribe(audio_whisper(fichier), language="fr", beam_size=1)
             transcription = " ".join(s.text.strip() for s in segs)
         attendu, entendu = mots(texte_attendu), mots(normaliser(transcription, prononciations={}))
         intell = difflib.SequenceMatcher(None, attendu, entendu).ratio() if attendu else 0.0
