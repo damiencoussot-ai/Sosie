@@ -64,6 +64,15 @@ namespace Sosie
             }
             catch (Exception e) { Verifier(false, "fenêtre principale : " + e); }
 
+            Verifier(MiseAJour.PlusRecente("1.10.0", "1.9.2") && !MiseAJour.PlusRecente(Base.Version, Base.Version)
+                     && !MiseAJour.PlusRecente("1.0.9", "1.1.0"), "comparaison des versions");
+            try
+            {
+                var v = Task.Run(() => MiseAJour.Chercher()).GetAwaiter().GetResult();
+                Verifier(true, "recherche de mise à jour sans erreur : " + (v == null ? "rien de plus récent ou dépôt privé" : "version " + v.Version));
+            }
+            catch (Exception e) { Verifier(false, "recherche de mise à jour : " + e.Message); }
+
             Console.WriteLine(erreurs.Count == 0 ? "Auto-contrôle réussi" : $"Auto-contrôle : {erreurs.Count} erreur(s)");
             return erreurs.Count == 0 ? 0 : 1;
         }

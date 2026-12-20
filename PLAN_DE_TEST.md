@@ -33,6 +33,14 @@ En cas de problème : onglet ❔ Aide → « Préparer le rapport » → copie-l
 14d. ctrl+alt+e, parle 1 min, ctrl+alt+e : deux bips puis un bip ? Fichier complet ? ___
 14e. « Ajouter à ma soundboard » sur un replay : le son se joue dans Discord ? ___
 
+## D ter. Nouveautés 1.2
+14f. En jeu (fenêtré sans bordure), ctrl+alt+t : la case apparaît par-dessus ? Entrée : la phrase est dite dans Discord et tu reviens au jeu sans clic ? ___
+14g. Push-to-talk sur souris4 : vraie voix sans la touche, voix transformée en la maintenant, sans clic à la bascule ? ___
+14h. Antibruit Doux puis Fort avec le ventilo à fond : bruit réduit, voix toujours naturelle (pas métallique) ? ___
+14i. Ranger 3 sons dans une page « Rires » : la page apparaît et filtre bien ? ___
+14j. Un replay où quelqu'un dit un mot précis : on le retrouve en tapant ce mot ? ___
+14k. ctrl+alt+e, parle 20 s, ferme Sosie sans arrêter : au relancement, l'enregistrement « ♻️ Récupéré » est là ? ___
+
 ## E. Récupération
 17. Ferme Sosie pendant la voix en direct : le micro est-il libéré tout de suite ? Relance : tout redémarre ? ___
 

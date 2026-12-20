@@ -87,8 +87,17 @@ class TempsReel:
     def actif(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
 
+    def envoyer(self, ordre: str):
+        """Ordre au moteur en marche (« ptt 1 », « ptt 0 »…). Sans effet s'il est arrêté."""
+        try:
+            if self.actif:
+                self.proc.stdin.write(ordre + "\n")
+                self.proc.stdin.flush()
+        except Exception as e:
+            log.warning(f"ordre « {ordre} » non transmis : {e}")
+
     def demarrer(self, profil: str, usage: str, micro: str, sortie: str, ecoute: str | None,
-                 demi_tons: int, latence_ms: int):
+                 demi_tons: int, latence_ms: int, ptt: bool = False, antibruit: str = "doux"):
         """Générateur : renvoie l'avancement, puis « en direct »."""
         valider_profil(profil)
         verifier_usage(profil, usage)
@@ -106,14 +115,15 @@ class TempsReel:
             if not refs:
                 raise ValueError("Cette voix n'a pas encore d'extrait de référence : refais l'analyse dans 🎤 Voix.")
             reglages = {"reference": str(refs[0]), "micro": micro, "sortie": sortie, "ecoute": ecoute or "",
-                        "prompt_s": 5.0}
+                        "prompt_s": 5.0, "ptt": bool(ptt), "antibruit": antibruit}
             commande = [sys.executable, str(RACINE / "temps_reel_seedvc.py"), str(fichier)]
             dossier = str(DOSSIER_SEEDVC)
         else:
             modele = modele_rvc(profil)
             reglages = {"applio": modele["applio"], "pth": modele["pth"], "index": modele.get("index", ""),
                         "index_rate": modele.get("index_rate", 0.5), "micro": micro, "sortie": sortie,
-                        "ecoute": ecoute or "", "demi_tons": int(demi_tons), "latence_ms": int(latence_ms)}
+                        "ecoute": ecoute or "", "demi_tons": int(demi_tons), "latence_ms": int(latence_ms),
+                        "ptt": bool(ptt)}
             commande = [modele["python"], str(RACINE / "temps_reel_applio.py"), str(fichier)]
             dossier = modele["applio"]
         fichier.write_text(json.dumps(reglages, ensure_ascii=False), encoding="utf-8")
@@ -173,3 +183,66 @@ class TempsReel:
             self.proc.kill()
         self.proc = None
         return "🔴 Voix en direct arrêtée."
+
+
+class PoussePourParler:
+    """Push-to-talk : ta voix n'est transformée que pendant que tu maintiens la touche (clavier, ou bouton
+    latéral de la souris : « souris4 », « souris5 »). Le reste du temps, tes potes entendent ta vraie voix."""
+
+    def __init__(self, envoyer):
+        self.envoyer = envoyer
+        self.ecouteurs = []
+        self.appuye = False
+        self.touche = ""
+
+    @staticmethod
+    def _lire(touche: str):
+        from pynput import keyboard, mouse
+        t = (touche or "").strip().lower().replace(" ", "")
+        souris = {"souris4": mouse.Button.x1, "souris5": mouse.Button.x2, "mouse4": mouse.Button.x1,
+                  "mouse5": mouse.Button.x2, "clicmilieu": mouse.Button.middle}
+        if t in souris:
+            return "souris", souris[t]
+        if len(t) == 1:
+            return "clavier", keyboard.KeyCode.from_char(t)
+        noms = {"alt": "alt_l", "ctrl": "ctrl_l", "shift": "shift_l", "maj": "shift_l", "verrmaj": "caps_lock",
+                "espace": "space", "tab": "tab"}
+        nom = noms.get(t, t)
+        if hasattr(keyboard.Key, nom):
+            return "clavier", getattr(keyboard.Key, nom)
+        raise ValueError(f"Touche « {touche} » non reconnue. Exemples : v, f8, alt, verrmaj, souris4, souris5.")
+
+    def activer(self, touche: str) -> str:
+        from pynput import keyboard, mouse
+        self.desactiver()
+        genre, cible = self._lire(touche)
+        self.touche = touche
+
+        def changer(etat: bool):
+            if etat != self.appuye:          # la répétition de touche n'envoie rien de plus
+                self.appuye = etat
+                self.envoyer("ptt 1" if etat else "ptt 0")
+
+        if genre == "souris":
+            ecouteur = mouse.Listener(on_click=lambda x, y, b, presse: b == cible and changer(presse))
+        else:
+            def egal(k):
+                if isinstance(cible, keyboard.KeyCode):
+                    return isinstance(k, keyboard.KeyCode) and (k.char or "").lower() == cible.char
+                return k == cible
+            ecouteur = keyboard.Listener(on_press=lambda k: egal(k) and changer(True),
+                                         on_release=lambda k: egal(k) and changer(False))
+        ecouteur.start()
+        self.ecouteurs = [ecouteur]
+        return touche
+
+    def desactiver(self):
+        for e in self.ecouteurs:
+            try:
+                e.stop()
+            except Exception:
+                pass
+        self.ecouteurs = []
+        if self.appuye:
+            self.appuye = False
+            self.envoyer("ptt 0")

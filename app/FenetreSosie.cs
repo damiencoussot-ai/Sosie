@@ -11,7 +11,9 @@ namespace Sosie
         private readonly EcranPreparation ecran;
         private readonly Panel barre;
         private readonly Label nomBarre, etatBarre;
-        private readonly BoutonNeon boutonRecharger, boutonJournal, boutonReparer;
+        private readonly BoutonNeon boutonRecharger, boutonJournal, boutonReparer, boutonMaj;
+        private VersionDisponible miseAJour;
+        private bool miseAJourCherchee, miseAJourEnCours;
         private WebView2 web;
         private readonly Moteur moteur = new Moteur();
         private readonly EventWaitHandle reveil;
@@ -64,6 +66,10 @@ namespace Sosie
             boutonRecharger = PetitBouton("Recharger");
             boutonJournal = PetitBouton("Journal");
             boutonReparer = PetitBouton("Réparer l'installation");
+            boutonMaj = PetitBouton("Mise à jour disponible");
+            boutonMaj.Principal = true;
+            boutonMaj.Visible = false;
+            boutonMaj.Click += async (s, e) => await InstallerMiseAJour();
             boutonRecharger.Click += (s, e) => { try { web?.CoreWebView2?.Reload(); } catch (Exception ex) { Journal.Erreur(ex); } };
             boutonJournal.Click += (s, e) => OuvrirJournal();
             boutonReparer.Click += async (s, e) =>
@@ -73,7 +79,7 @@ namespace Sosie
                 reparer = true;
                 await Demarrer();
             };
-            barre.Controls.AddRange(new Control[] { nomBarre, etatBarre, boutonReparer, boutonJournal, boutonRecharger });
+            barre.Controls.AddRange(new Control[] { nomBarre, etatBarre, boutonMaj, boutonReparer, boutonJournal, boutonRecharger });
             barre.Resize += (s, e) => PlacerBarre();
 
             Controls.Add(ecran);
@@ -95,8 +101,9 @@ namespace Sosie
         private void PlacerBarre()
         {
             int x = barre.ClientSize.Width - 10;
-            foreach (var b in new[] { boutonRecharger, boutonJournal, boutonReparer })
+            foreach (var b in new[] { boutonRecharger, boutonJournal, boutonReparer, boutonMaj })
             {
+                if (!b.Visible) continue;
                 x -= b.Width;
                 b.Location = new Point(x, (barre.ClientSize.Height - 2 - b.Height) / 2);
                 x -= 8;
@@ -264,6 +271,53 @@ namespace Sosie
             barre.SendToBack();   // ordre de docking : la barre en haut, la page dessous
             PlacerBarre();
             web.Focus();
+            if (!miseAJourCherchee)
+            {
+                miseAJourCherchee = true;
+                _ = ChercherMiseAJour();
+            }
+        }
+
+        // ------------------------------------------------------------------ mise à jour en un clic
+        private async Task ChercherMiseAJour()
+        {
+            var v = await MiseAJour.Chercher();
+            if (v == null || IsDisposed) return;
+            miseAJour = v;
+            Journal.Ecrire("Mise à jour disponible : " + v.Version);
+            boutonMaj.Text = $"⬆ Mettre à jour en {v.Version}";
+            boutonMaj.Size = new Size(TextRenderer.MeasureText(boutonMaj.Text, boutonMaj.Font).Width + 30, boutonMaj.Height);
+            boutonMaj.Visible = true;
+            PlacerBarre();
+        }
+
+        private async Task InstallerMiseAJour()
+        {
+            if (miseAJour == null || miseAJourEnCours) return;
+            if (MessageBox.Show(this, $"Installer Sosie {miseAJour.Version} ?\n\nSosie va télécharger la mise à jour, vérifier "
+                    + "qu'elle est intacte, puis se fermer le temps de l'installer. Tes voix, ta soundboard et tes "
+                    + "enregistrements sont gardés.", "Mise à jour de Sosie", MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question) != DialogResult.Yes) return;
+            miseAJourEnCours = true;
+            boutonMaj.Enabled = false;
+            try
+            {
+                var progression = new Progress<int>(p => { boutonMaj.Text = $"Téléchargement {p} %"; });
+                string fichier = await MiseAJour.Telecharger(miseAJour, progression);
+                boutonMaj.Text = "Installation…";
+                MiseAJour.Installer(fichier);
+                fermetureConfirmee = true;
+                Close();
+            }
+            catch (Exception ex)
+            {
+                Journal.Erreur(ex);
+                MessageBox.Show(this, "La mise à jour n'a pas pu se faire :\n\n" + ex.Message + "\n\nSosie continue normalement.",
+                    "Mise à jour de Sosie", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                boutonMaj.Text = $"⬆ Mettre à jour en {miseAJour.Version}";
+                boutonMaj.Enabled = true;
+            }
+            finally { miseAJourEnCours = false; }
         }
 
         private void MoteurArrete(string dernieresLignes)

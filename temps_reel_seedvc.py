@@ -82,6 +82,61 @@ def trouver(sd, nom: str, entree: bool):
 
 
 # --------------------------------------------------------------------------- traitement
+class Antibruit:
+    """Réduit le bruit de fond du micro (ventilo, souffle, clavier lointain) avant la conversion.
+    Analyse en continu (fenêtres de 23 ms qui se chevauchent, reconstruction exacte) : aucun raccord
+    entre les blocs. Le bruit est appris pendant que tu ne parles pas. La réduction est plafonnée et
+    lissée dans le temps : c'est ce qui évite le son « métallique » des antibruits trop forts."""
+
+    def __init__(self, sr: int, force: str = "doux"):
+        self.n = 1024 if sr > 32000 else 512
+        self.saut = self.n // 2
+        self.fenetre = np.sqrt(np.hanning(self.n + 1)[:-1]).astype(np.float32)   # analyse et synthèse
+        self.plancher = {"doux": 0.32, "fort": 0.14}.get(force, 0.32)             # -10 dB / -17 dB au plus
+        self.entree = np.zeros(self.n, dtype=np.float32)
+        self.sortie = np.zeros(self.n, dtype=np.float32)
+        self.attente = np.zeros(0, dtype=np.float32)
+        # une avance d'un pas de silence au départ : il y a toujours assez de son prêt, donc le retard
+        # reste fixe (une fenêtre) et rien n'est jamais rajouté au milieu
+        self.pret = np.zeros(self.saut, dtype=np.float32)
+        self.bruit = None
+        self.gain = np.ones(self.n // 2 + 1, dtype=np.float32)
+        self.trames = 0
+
+    def _trame(self, x: np.ndarray) -> np.ndarray:
+        spectre = np.fft.rfft(x * self.fenetre)
+        puissance = (spectre.real ** 2 + spectre.imag ** 2).astype(np.float32) + 1e-12
+        if self.bruit is None:
+            self.bruit = puissance.copy()
+        # apprentissage du bruit : les trames proches du niveau de bruit connu (= pas de voix)
+        if self.trames < 20 or puissance.sum() < 3.0 * self.bruit.sum():
+            vitesse = 0.25 if self.trames < 20 else 0.04
+            self.bruit = (1 - vitesse) * self.bruit + vitesse * np.minimum(puissance, 4 * self.bruit)
+        self.trames += 1
+        g = np.clip(1.0 - 1.5 * self.bruit / puissance, self.plancher, 1.0)
+        self.gain = 0.6 * self.gain + 0.4 * g          # lissé : pas de « gargouillis »
+        return np.fft.irfft(spectre * self.gain, self.n).astype(np.float32) * self.fenetre
+
+    def traiter(self, bloc: np.ndarray) -> np.ndarray:
+        """Même longueur en sortie qu'en entrée (avec un retard fixe d'une fenêtre)."""
+        self.attente = np.concatenate([self.attente, np.asarray(bloc, dtype=np.float32)])
+        sorties = [self.pret]
+        while len(self.attente) >= self.saut:
+            self.entree = np.concatenate([self.entree[self.saut:], self.attente[:self.saut]])
+            self.attente = self.attente[self.saut:]
+            y = self._trame(self.entree)
+            self.sortie[:-self.saut] = self.sortie[self.saut:]
+            self.sortie[-self.saut:] = 0.0
+            self.sortie += y
+            sorties.append(self.sortie[:self.saut].copy())
+        tout = np.concatenate(sorties)
+        n = len(bloc)
+        if len(tout) < n:                          # impossible grâce à l'avance de départ ; sécurité
+            tout = np.concatenate([tout, np.zeros(n - len(tout), dtype=np.float32)])
+        self.pret = tout[n:]
+        return tout[:n]
+
+
 class Convertisseur:
     """Découpage en blocs, contexte, raccord SOLA : portage en numpy de la
     boucle temps réel de Seed-VC (start_vc / audio_callback)."""
@@ -111,7 +166,9 @@ class Convertisseur:
         self.fondu_sortant = 1 - self.fondu_entrant
         self.derniere_voix = 0.0
 
-    def traiter(self, bloc: np.ndarray, maintenant: float | None = None) -> np.ndarray:
+    def traiter(self, bloc: np.ndarray, maintenant: float | None = None, transformer: bool = True) -> np.ndarray:
+        """transformer=False (push-to-talk relâché) : la vraie voix passe telle quelle, sans calcul sur la
+        carte graphique (le jeu garde toute sa puissance) ; le contexte reste à jour pour repartir net."""
         import librosa
         maintenant = time.time() if maintenant is None else maintenant
         bloc = np.asarray(bloc, dtype=np.float32)[: self.block]
@@ -124,6 +181,10 @@ class Convertisseur:
         segment = self.entree[-self.block - 2 * self.zc:]
         self.entree_16k[-320 * (self.block // self.zc + 1):] = librosa.resample(
             segment, orig_sr=self.sr, target_sr=16000)[320:][: 320 * (self.block // self.zc + 1)]
+
+        if not transformer:
+            self.sola[:] = 0.0          # à la reprise, la voix transformée arrive en fondu
+            return bloc.copy()
 
         # 2. Silence : on ne fait pas inventer de voix au modèle sur du bruit
         db = 20 * np.log10(np.sqrt(np.mean(bloc ** 2)) + 1e-9)
@@ -246,15 +307,29 @@ def main():
         return rappel
 
     arret = threading.Event()
+    # push-to-talk : sans lui, toujours transformée ; avec lui, seulement pendant que la touche est maintenue
+    transformer = threading.Event()
+    if not cfg.get("ptt"):
+        transformer.set()
+    fondu = np.linspace(0.0, 1.0, max(1, int(0.015 * sr)), dtype=np.float32)
+    force = str(cfg.get("antibruit", "doux"))
+    antibruit = Antibruit(sr, force) if force in ("doux", "fort") else None
 
     def travail():
+        avant = transformer.is_set()
         while not arret.is_set():
             try:
                 bloc = a_traiter.get(timeout=0.5)
             except queue.Empty:
                 continue
+            maintenant_transforme = transformer.is_set()
             try:
-                sortie = conv.traiter(bloc)
+                if antibruit is not None:
+                    bloc = antibruit.traiter(bloc)
+                sortie = conv.traiter(bloc, transformer=maintenant_transforme)
+                if maintenant_transforme != avant:      # bascule : petit fondu, pas de clic
+                    sortie[:len(fondu)] *= fondu[:len(sortie)]
+                avant = maintenant_transforme
             except Exception as e:
                 print(f"ERREUR conversion : {e}", flush=True)
                 arret.set()
@@ -277,9 +352,14 @@ def main():
     print(f"PRET bloc={bloc_s:.2f}s pas={pas} cfg={c} delai≈{delai}ms", flush=True)
 
     def surveiller_stdin():
-        for ligne in sys.stdin:                 # « stop », ou fermeture de Sosie
-            if ligne.strip() == "stop":
+        for ligne in sys.stdin:                 # « stop », « ptt 1 / ptt 0 », ou fermeture de Sosie
+            ordre = ligne.strip()
+            if ordre == "stop":
                 break
+            if ordre == "ptt 1":
+                transformer.set()
+            elif ordre == "ptt 0":
+                transformer.clear()
         arret.set()
     threading.Thread(target=surveiller_stdin, daemon=True).start()
     while not arret.is_set():

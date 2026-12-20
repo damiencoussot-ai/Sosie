@@ -76,9 +76,14 @@ def main():
     print("PRET", flush=True)
 
     try:
-        for ligne in sys.stdin:           # Sosie écrit « stop » ; fermeture = arrêt aussi
-            if ligne.strip() == "stop":
+        if cfg.get("ptt") and hasattr(cb, "pass_through"):
+            cb.pass_through = True        # push-to-talk : vraie voix tant que la touche n'est pas maintenue
+        for ligne in sys.stdin:           # Sosie écrit « stop », « ptt 1 / ptt 0 » ; fermeture = arrêt aussi
+            ordre = ligne.strip()
+            if ordre == "stop":
                 break
+            if ordre in ("ptt 1", "ptt 0") and hasattr(cb, "pass_through"):
+                cb.pass_through = ordre == "ptt 0"
     finally:
         try:
             cb.audio.stop()

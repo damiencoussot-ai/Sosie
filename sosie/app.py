@@ -9,8 +9,9 @@ os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")   # aucune statistiqu
 import gradio as gr
 
 from .effets import EFFETS, appliquer_fichier
-from .capture import DOSSIER_CAPTURES, CaptureRapide, lister_captures
+from .capture import DOSSIER_CAPTURES, CaptureRapide, Transcripteur, lister_captures, texte_de
 from .enregistreur import Enregistreur
+from .taper import TaperPourParler
 from .journal import log, rapport_diagnostic
 from .moteur import (DOSSIER_PADS, USAGE_PRIVE, Moteur, nettoyer_temporaires, diagnostic, isolation_disponible,
                      lister_profils, supprimer_profil)
@@ -18,14 +19,47 @@ from .style import CSS, THEME, entete
 from .soundboard import (Soundboard, ajouter_pad, charger_pads, modifier_pad,
                          reglages, sauver_reglages, supprimer_pad)
 from .telecommande import Telecommande
-from .temps_reel import TempsReel, demi_tons_auto, mesurer_ma_voix, modele_rvc, moteur_direct, seedvc_disponible
+from .temps_reel import PoussePourParler, TempsReel, demi_tons_auto, mesurer_ma_voix, modele_rvc, moteur_direct, seedvc_disponible
 
 moteur = Moteur()
 sb = Soundboard()
 telecommande = Telecommande(sb)
 enregistreur = Enregistreur()
 capture = CaptureRapide()
+
+
+def _transcrire_capture(fichier: str) -> str:
+    segs, _ = moteur.whisper.transcribe(fichier, language="fr", beam_size=1, vad_filter=True)
+    return " ".join(s.text.strip() for s in segs)
+
+
+transcripteur = Transcripteur(_transcrire_capture)
+if reglages().get("capture_transcrire", True):
+    transcripteur.actif.set()
+
+
+def _voix_taper() -> str:
+    """La voix de « Taper pour parler » : celle choisie, sinon la première de la liste."""
+    v = reglages().get("taper_voix") or ""
+    profils = lister_profils()
+    return v if v in profils else (profils[0] if profils else "")
+
+
+def _dire_en_jeu(texte: str):
+    profil = _voix_taper()
+    if not profil:
+        raise ValueError("Aucune voix : crée-en une, ou ajoute les voix d'essai (onglet 🎤 Voix).")
+    if not sb.actif:
+        raise ValueError("Le son en jeu est arrêté : active-le dans l'onglet 🎮 En jeu.")
+    epoque = sb.epoque
+    for _ in moteur.direct(profil, texte, usage_actuel(), 0.5, 0.5, 1,
+                           lambda f, v: sb.jouer_fichier(f, v), annule=lambda: sb.epoque != epoque):
+        pass
+
+
+taper = TaperPourParler(_dire_en_jeu, _voix_taper)
 voix_direct = TempsReel()
+pousse = PoussePourParler(voix_direct.envoyer)
 sb.voix_direct = voix_direct
 
 
@@ -33,6 +67,7 @@ sb.voix_direct = voix_direct
 def _fermeture():
     # Sosie se ferme : on arrête proprement la voix en direct et le son
     try:
+        pousse.desactiver()
         voix_direct.arreter()
         sb.arreter()
     except Exception:
@@ -234,6 +269,7 @@ def ui_supprimer_voix(profil, confirme):
     profils = lister_profils()
     maj = gr.update(choices=profils, value=None)
     if voix_direct.actif and voix_direct.profil == profil:
+        pousse.desactiver()
         voix_direct.arreter()
     return msg, maj, maj, maj, maj, maj, False, tableau_pads(), gr.update(choices=choix_pads(), value=None)
 
@@ -347,8 +383,22 @@ def ui_changer_garder(resultat, profil, nom):
 
 
 # ---------------------------------------------------------------- 4. soundboard
+PAGE_DEFAUT = "Général"
+TOUTES = "Toutes"
+
+
+def page_de(p: dict) -> str:
+    return (p.get("page") or "").strip() or PAGE_DEFAUT
+
+
+def pages_existantes() -> list[str]:
+    pages = sorted({page_de(p) for p in charger_pads()}, key=lambda s: (s != PAGE_DEFAUT, s.lower()))
+    return pages or [PAGE_DEFAUT]
+
+
 def tableau_pads():
-    return [[p["nom"], p.get("voix", ""), p.get("raccourci", ""), p.get("volume", 1.0), p["id"]] for p in charger_pads()]
+    return [[p["nom"], page_de(p), p.get("voix", ""), p.get("raccourci", ""), p.get("volume", 1.0), p["id"]]
+            for p in charger_pads()]
 
 
 def choix_pads():
@@ -408,6 +458,11 @@ def ui_demarrage_auto():
             _lancer_capture(reglages_capture())
     except Exception as e:
         log.error(f"capture rapide : {e}")
+    try:
+        if r.get("taper_actif", True) and not taper.actif:
+            taper.activer(r.get("taper_raccourci", "ctrl+alt+t"))
+    except Exception as e:
+        log.error(f"taper pour parler : {e}")
     return (*menus[:3], msg, etat, _statut_html())
 
 
@@ -532,9 +587,18 @@ def ui_profil_direct(profil):
     return "⚠️ Le moteur de voix en direct n'est pas installé : relance installer.bat."
 
 
-def ui_voix_direct(profil, micro, cable, casque, latence):
+MODES_PTT = ["Toujours transformée", "Seulement quand je maintiens une touche"]
+ANTIBRUIT = {"Désactivé": "aucun", "Doux (conseillé)": "doux", "Fort (pièce bruyante)": "fort"}
+
+
+def ui_voix_direct(profil, micro, cable, casque, latence, mode_ptt, touche_ptt, antibruit):
     usage = usage_actuel()
+    ptt = mode_ptt == MODES_PTT[1]
     try:
+        pousse.desactiver()
+        if ptt:
+            PoussePourParler._lire(touche_ptt)          # touche vérifiée avant de lancer le moteur
+        sauver_reglages({**reglages(), "ptt_mode": mode_ptt, "ptt_touche": touche_ptt, "antibruit": antibruit})
         ma_hauteur = reglages().get("ma_hauteur_hz")
         if not ma_hauteur:
             yield "🎤 Première fois : parle normalement pendant 5 secondes, je règle la hauteur tout seul…"
@@ -543,13 +607,19 @@ def ui_voix_direct(profil, micro, cable, casque, latence):
                 sauver_reglages({**reglages(), "ma_hauteur_hz": round(ma_hauteur, 1)})
         demi_tons = demi_tons_auto(profil, ma_hauteur)
         for etat in voix_direct.demarrer(profil, usage, Soundboard.nom(micro), Soundboard.nom(cable),
-                                         Soundboard.nom(casque), int(demi_tons), int(latence)):
+                                         Soundboard.nom(casque), int(demi_tons), int(latence), ptt=ptt,
+                                         antibruit=ANTIBRUIT.get(antibruit, "doux")):
             yield etat
+        if ptt and voix_direct.actif:
+            pousse.activer(touche_ptt)
+            yield (f"🟢 EN DIRECT : maintiens **{touche_ptt}** pour parler avec la voix de « {profil} ». "
+                   "Le reste du temps, tes potes entendent ta vraie voix.")
     except Exception as e:
         raise _erreur(e)
 
 
 def ui_voix_direct_stop():
+    pousse.desactiver()
     return voix_direct.arreter()
 
 
@@ -571,6 +641,7 @@ def ui_surveiller_direct():
         _relance_auto_faite["oui"] = False
     if voix_direct.proc is not None and not voix_direct.actif:
         derniere = voix_direct.lignes[-1] if voix_direct.lignes else ""
+        pousse.desactiver()
         voix_direct.arreter()
         log.error(f"voix en direct arrêtée toute seule : {derniere}")
         return (f"⚠️ La voix en direct s'est arrêtée toute seule ({derniere}). Ta vraie voix repasse.",
@@ -581,12 +652,14 @@ def ui_surveiller_direct():
 def ui_selection(choix):
     p = next((p for p in charger_pads() if p["id"] == _id(choix)), None)
     if not p:
-        return "", "", 1.0, None
-    return p["nom"], p.get("raccourci", ""), p.get("volume", 1.0), p["fichier"]
+        return "", "", 1.0, None, gr.update(choices=pages_existantes(), value=PAGE_DEFAUT)
+    return (p["nom"], p.get("raccourci", ""), p.get("volume", 1.0), p["fichier"],
+            gr.update(choices=pages_existantes(), value=page_de(p)))
 
 
-def ui_enregistrer_pad(choix, nom, raccourci, volume):
-    if not modifier_pad(_id(choix), nom=nom, raccourci=raccourci, volume=float(volume)):
+def ui_enregistrer_pad(choix, nom, raccourci, volume, page):
+    page = (page or "").strip()[:30] or PAGE_DEFAUT
+    if not modifier_pad(_id(choix), nom=nom, raccourci=raccourci, volume=float(volume), page=page):
         return "Choisis un son.", tableau_pads(), gr.update()
     sb.cache.clear()
     msg = "✅ Enregistré"
@@ -654,12 +727,18 @@ def _texte_capture() -> str:
             "*Préviens tes potes quand tu les enregistres.*")
 
 
-def choix_captures() -> list[tuple[str, str]]:
+def choix_captures(cherche: str = "") -> list[tuple[str, str]]:
     import soundfile as sf
     sortie = []
+    mots = [m for m in (cherche or "").lower().split() if m]
     for f in lister_captures():
+        if mots:
+            texte = (texte_de(f) + " " + Path(f).stem).lower()
+            if not all(m in texte for m in mots):
+                continue
         nom = Path(f).stem
-        type_ = "💾 Replay" if nom.startswith("replay") else "⏺ Enregistrement"
+        type_ = ("💾 Replay" if nom.startswith("replay") else
+                 "♻️ Récupéré" if nom.endswith("_recupere") else "⏺ Enregistrement")
         try:
             jour, heure = nom.split("_")[1:3]
             quand = f"{jour[8:10]}/{jour[5:7]} à {heure.replace('-', ':')}"
@@ -674,8 +753,8 @@ def choix_captures() -> list[tuple[str, str]]:
     return sortie
 
 
-def _rafraichir_captures(choisi=None):
-    choix = choix_captures()
+def _rafraichir_captures(choisi=None, cherche: str = ""):
+    choix = choix_captures(cherche)
     valeur = choisi if choisi in [c[1] for c in choix] else (choix[0][1] if choix else None)
     return gr.update(choices=choix, value=valeur)
 
@@ -725,15 +804,49 @@ def ui_capture_vers(f, liste):
     return f"✅ Ajouté ({len(liste)} enregistrement(s) prêt(s)) : va dans l'onglet correspondant pour continuer.", liste
 
 
+def ui_texte_capture(f):
+    if not f:
+        return ""
+    texte = texte_de(f)
+    if texte:
+        return f"📝 *{texte}*"
+    if transcripteur.actif.is_set():
+        return "📝 *Mise par écrit en cours… (quelques secondes à quelques minutes)*"
+    return ""
+
+
+def ui_chercher_captures(cherche):
+    choix = choix_captures(cherche)
+    if cherche and not choix:
+        return gr.update(choices=[], value=None), "Rien trouvé avec ces mots."
+    return gr.update(choices=choix, value=choix[0][1] if choix else None), ""
+
+
 def ui_capture_suppr(f):
     if not _capture_existe(f):
         return "Choisis un enregistrement.", _rafraichir_captures(), None
     try:
+        Path(f).with_suffix(".txt").unlink(missing_ok=True)
         Path(f).unlink()
     except OSError as e:
         return f"Impossible de supprimer : {e}", _rafraichir_captures(f), f
     choix = _rafraichir_captures()
     return "🗑️ Supprimé.", choix, choix["value"] if isinstance(choix, dict) else None
+
+
+def ui_appliquer_taper(actif, voix, raccourci):
+    raccourci = (raccourci or "ctrl+alt+t").strip()
+    sauver_reglages({**reglages(), "taper_actif": bool(actif), "taper_voix": voix or "", "taper_raccourci": raccourci})
+    if not actif:
+        taper.desactiver()
+        return "⚪ Taper pour parler désactivé."
+    return taper.activer(raccourci)
+
+
+def ui_etat_taper():
+    base = (f"🟢 Prêt : **{taper.raccourci}** n'importe où, même en jeu · voix : **{_voix_taper() or 'aucune'}**"
+            if taper.actif else "⚪ Taper pour parler désactivé.")
+    return base + (f"\n\nDernière phrase : {taper.dernier_etat}" if taper.dernier_etat else "")
 
 
 def ui_nouveau_code():
@@ -885,16 +998,32 @@ with gr.Blocks(title="Sosie") as app:
         etat_micro = gr.Markdown("Si Discord ou ton jeu utilise **CABLE Output**, active « Faire passer ma voix » "
                                  "pour que tes potes t'entendent aussi." if not reglages().get("micro_mixe") else "")
 
+        with gr.Accordion("⌨️ Taper pour parler en jeu", open=True):
+            gr.Markdown("En plein jeu, appuie sur le raccourci : une petite case s'ouvre par-dessus le jeu. "
+                        "Tape ta phrase, **Entrée** : la voix choisie la dit dans Discord ou dans le jeu, et tu "
+                        "reviens au jeu. **Échap** ferme, **↑** reprend une phrase précédente. "
+                        "*Si ton jeu est en plein écran exclusif, passe-le en « fenêtré sans bordure » pour voir la case.*")
+            r_t = reglages()
+            with gr.Row():
+                taper_actif = gr.Checkbox(value=r_t.get("taper_actif", True), label="Activé")
+                taper_voix = gr.Dropdown(lister_profils(), value=_voix_taper() or None, label="Voix utilisée", scale=2)
+                taper_raccourci = gr.Textbox(value=r_t.get("taper_raccourci", "ctrl+alt+t"), label="Raccourci")
+                bouton_taper_ok = gr.Button("✔ Appliquer")
+            etat_taper = gr.Markdown(ui_etat_taper())
+
         with gr.Accordion("⏺ Enregistrer quand tu veux (Discord, jeu, vidéo…)", open=True):
             texte_capture = gr.Markdown(_texte_capture())
             etat_capture = gr.Markdown(capture.etat())
             with gr.Row():
                 bouton_cap_garder = gr.Button("💾 Garder les dernières secondes", variant="primary")
                 bouton_cap_libre = gr.Button("⏺ Démarrer / ⏹ Arrêter un enregistrement")
+            cherche_capture = gr.Textbox(show_label=False,
+                                         placeholder="🔍 Retrouver un extrait par ce qui a été dit (ex. « t'es mort »)")
             with gr.Row():
                 liste_captures = gr.Dropdown(choix_captures(), label="Mes enregistrements (le plus récent en haut)",
                                              value=None, scale=2)
                 ecoute_capture = gr.Audio(type="filepath", label="Écoute", scale=2)
+            texte_capture_lu = gr.Markdown()
             with gr.Row():
                 bouton_cap_pad = gr.Button("➕ Ajouter à ma soundboard", size="sm")
                 bouton_cap_voix = gr.Button("🎤 Créer une voix avec", size="sm")
@@ -923,6 +1052,13 @@ with gr.Blocks(title="Sosie") as app:
                 bouton_vd_off = gr.Button("🔴 Arrêter", scale=1)
             info_direct = gr.Markdown("Tu parles normalement : tes potes entendent sa voix, homme ou femme, "
                                       "sans effet robot. 30 secondes de sa voix suffisent, sans entraînement.")
+            with gr.Row():
+                mode_ptt = gr.Radio(MODES_PTT, value=reglages().get("ptt_mode", MODES_PTT[0]),
+                                    label="Ta voix transformée", scale=3)
+                touche_ptt = gr.Textbox(value=reglages().get("ptt_touche", "souris4"), scale=1,
+                                        label="Touche à maintenir (ex. v, f8, alt, souris4)")
+            antibruit = gr.Radio(list(ANTIBRUIT), value=reglages().get("antibruit", "Doux (conseillé)"),
+                                 label="Antibruit du micro (ventilo, souffle, clavier) : agit avant la transformation")
             etat_vd = gr.Markdown()
         if not direct_disponible():
             gr.Markdown("🎭 *La voix en direct a besoin d'une carte graphique NVIDIA ou AMD : relance installer.bat "
@@ -930,28 +1066,39 @@ with gr.Blocks(title="Sosie") as app:
         surveillance = gr.Timer(3)
 
         gr.Markdown("### 🎛️ Mes sons")
-        recherche = gr.Textbox(show_label=False, placeholder="🔍 Chercher un son…")
+        with gr.Row():
+            page_sel = gr.Radio([TOUTES] + pages_existantes(), value=TOUTES, show_label=False, scale=3)
+            recherche = gr.Textbox(show_label=False, placeholder="🔍 Chercher un son…", scale=2)
 
-        @gr.render(inputs=[pads_version, recherche])
-        def grille(_version, filtre):
-            pads = [p for p in charger_pads() if not filtre or filtre.lower() in p["nom"].lower()]
+        @gr.render(inputs=[pads_version, recherche, page_sel])
+        def grille(_version, filtre, page):
+            pads = [p for p in charger_pads() if (not filtre or filtre.lower() in p["nom"].lower())
+                    and (not page or page == TOUTES or page_de(p) == page)]
             if not pads:
-                gr.Markdown("Aucun son pour l'instant : crée-en dans « 💬 Faire parler ».")
+                gr.Markdown("Aucun son ici : crée-en dans « 💬 Faire parler », ou importe-en plus bas.")
                 return
-            with gr.Row(equal_height=True):
-                for p in pads:
-                    etiquette = p["nom"][:42] + (f"  ·  {p['raccourci']}" if p.get("raccourci") else "")
-                    b = gr.Button(etiquette, min_width=180, scale=0, elem_classes=["pad"])
-                    b.click(lambda pid=p["id"]: sb.jouer(pid), None, etat_sb)
+            groupes = {}
+            for p in pads:
+                groupes.setdefault(page_de(p), []).append(p)
+            for nom_page in sorted(groupes, key=lambda s: (s != PAGE_DEFAUT, s.lower())):
+                if len(groupes) > 1:
+                    gr.Markdown(f"**{nom_page}**")
+                with gr.Row(equal_height=True):
+                    for p in groupes[nom_page]:
+                        etiquette = p["nom"][:42] + (f"  ·  {p['raccourci']}" if p.get("raccourci") else "")
+                        b = gr.Button(etiquette, min_width=180, scale=0, elem_classes=["pad"])
+                        b.click(lambda pid=p["id"]: sb.jouer(pid), None, etat_sb)
 
         with gr.Accordion("✏️ Modifier mes sons (raccourcis, volume, import)", open=False):
-            pads_tab = gr.Dataframe(tableau_pads(), headers=["Nom", "Voix", "Raccourci", "Volume", "id"],
+            pads_tab = gr.Dataframe(tableau_pads(), headers=["Nom", "Page", "Voix", "Raccourci", "Volume", "id"],
                                     interactive=False, wrap=True)
             with gr.Row():
                 pad_choix = gr.Dropdown(choix_pads(), label="Son")
                 pad_nom = gr.Textbox(label="Nom")
                 pad_raccourci = gr.Textbox(label="Raccourci (ex : ctrl+alt+1, f9)")
-                pad_volume = gr.Slider(0, 2, value=1.0, step=0.05, label="Volume")
+                pad_volume = gr.Slider(0, 2, value=1.0, step=0.05, label="Volume de ce son")
+                pad_page = gr.Dropdown(pages_existantes(), value=PAGE_DEFAUT, allow_custom_value=True,
+                                       label="Page (choisis ou tape un nouveau nom)")
             pad_apercu = gr.Audio(type="filepath", label="Aperçu")
             with gr.Row():
                 bouton_pad_ok = gr.Button("💾 Enregistrer")
@@ -1067,14 +1214,21 @@ with gr.Blocks(title="Sosie") as app:
     bouton_stop.click(lambda: sb.tout_couper(), None, etat_sb)
     bouton_relancer.click(lambda: (sb.relancer(), _statut_html()), None, [etat_sb, statut])
     profil_direct.change(ui_profil_direct, profil_direct, info_direct)
-    bouton_vd_on.click(ui_voix_direct, [profil_direct, entree_micro, sortie_micro, sortie_ecoute, latence],
+    bouton_vd_on.click(ui_voix_direct, [profil_direct, entree_micro, sortie_micro, sortie_ecoute, latence,
+                                        mode_ptt, touche_ptt, antibruit],
                        etat_vd).then(_statut_html, None, statut)
     bouton_vd_off.click(ui_voix_direct_stop, None, etat_vd).then(_statut_html, None, statut)
     surveillance.tick(ui_surveiller_direct, None, [etat_vd, statut])
+    surveillance.tick(ui_etat_taper, None, etat_taper)
+    taper_voix.focus(lambda v: gr.update(choices=lister_profils(), value=v), taper_voix, taper_voix)
+    bouton_taper_ok.click(ui_appliquer_taper, [taper_actif, taper_voix, taper_raccourci], etat_taper)
     surveillance.tick(ui_capture_tick, nb_captures, [etat_capture, liste_captures, nb_captures, ecoute_capture])
     bouton_cap_garder.click(ui_capture_garder, None, [msg_capture, liste_captures, ecoute_capture])
     bouton_cap_libre.click(ui_capture_libre, None, [msg_capture, liste_captures, ecoute_capture])
-    liste_captures.change(lambda f: f, liste_captures, ecoute_capture)
+    liste_captures.change(lambda f: f, liste_captures, ecoute_capture).then(
+        ui_texte_capture, liste_captures, texte_capture_lu)
+    cherche_capture.submit(ui_chercher_captures, cherche_capture, [liste_captures, msg_capture])
+    cherche_capture.change(ui_chercher_captures, cherche_capture, [liste_captures, msg_capture])
     bouton_cap_pad.click(ui_capture_pad, liste_captures, [msg_capture, pads_tab, pad_choix]).then(
         plus_un, pads_version, pads_version)
     bouton_cap_voix.click(ui_capture_vers, [liste_captures, enregistrements_voix], [msg_capture, enregistrements_voix])
@@ -1083,9 +1237,11 @@ with gr.Blocks(title="Sosie") as app:
     bouton_cap_ok.click(ui_appliquer_capture, [cap_active, cap_pc, cap_micro, cap_secondes, cap_garder, cap_libre],
                         [etat_capture, texte_capture])
 
-    pad_choix.change(ui_selection, pad_choix, [pad_nom, pad_raccourci, pad_volume, pad_apercu])
-    bouton_pad_ok.click(ui_enregistrer_pad, [pad_choix, pad_nom, pad_raccourci, pad_volume],
-                        [msg_pad, pads_tab, pad_choix]).then(plus_un, pads_version, pads_version)
+    pad_choix.change(ui_selection, pad_choix, [pad_nom, pad_raccourci, pad_volume, pad_apercu, pad_page])
+    bouton_pad_ok.click(ui_enregistrer_pad, [pad_choix, pad_nom, pad_raccourci, pad_volume, pad_page],
+                        [msg_pad, pads_tab, pad_choix]).then(plus_un, pads_version, pads_version).then(
+        lambda v: gr.update(choices=[TOUTES] + pages_existantes(), value=v if v in [TOUTES] + pages_existantes() else TOUTES),
+        page_sel, page_sel)
     bouton_pad_del.click(ui_supprimer_pad, pad_choix, [msg_pad, pads_tab, pad_choix]).then(
         plus_un, pads_version, pads_version)
     importer.upload(ui_importer, importer, [pads_tab, pad_choix]).then(plus_un, pads_version, pads_version)

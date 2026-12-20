@@ -184,6 +184,11 @@ jobs:
           if (-not (Test-Path env\Scripts\python.exe)) { throw "Environnement absent" }
           if (-not (Test-Path installation_ok.txt)) { throw "installation_ok.txt absent" }
           if ((Get-Content mode.txt).Trim() -ne 'cpu') { throw "mode.txt inattendu" }
+          if (-not (Select-String installation.log -Pattern 'Installateur rapide uv' -Quiet)) { throw "uv n'a pas été utilisé" }
+          if (Select-String installation.log -Pattern 'uv a échoué' -Quiet) { throw "uv a échoué, pip a pris le relais" }
+          $tv = env\Scripts\python.exe -c "import torch; print(torch.__version__)"
+          if (-not $tv.StartsWith('2.9.1')) { throw "torch inattendu : $tv" }
+          Write-Host "Installation par uv, torch $tv"
 
       - name: Modules vraiment importables
         shell: pwsh
@@ -191,7 +196,7 @@ jobs:
           env_isolation\Scripts\python.exe -c "from audio_separator.separator import Separator; import audio_separator.separator.architectures.mdx_separator, audio_separator.separator.architectures.vr_separator; print('isolation : import OK')"
           if ($LASTEXITCODE -ne 0) { throw "Le module d'isolation ne s'importe pas" }
           env\Scripts\python.exe -m pip check
-          env\Scripts\python.exe -c "import chatterbox.mtl_tts, chatterbox.vc, gradio, faster_whisper, librosa, sounddevice, soundcard, pynput, sklearn, imageio_ffmpeg, qrcode, num2words, pyloudnorm, perth; assert perth.PerthImplicitWatermarker is not None, 'filigrane Perth indisponible'; from chatterbox.mtl_tts import ChatterboxMultilingualTTS; print('moteur : imports OK')"
+          env\Scripts\python.exe -c "import chatterbox.mtl_tts, chatterbox.vc, gradio, faster_whisper, librosa, sounddevice, soundcard, pynput, sklearn, imageio_ffmpeg, qrcode, num2words, pyloudnorm, perth; assert perth.PerthImplicitWatermarker is not None, 'filigrane Perth indisponible'; from chatterbox.mtl_tts import ChatterboxMultilingualTTS; import tkinter; r = tkinter.Tk(); r.destroy(); import sosie.taper, sosie.capture, sosie.temps_reel; print('moteur : imports OK, case Taper pour parler OK')"
           if ($LASTEXITCODE -ne 0) { throw "Un module du moteur ne s'importe pas" }
 
       - name: Isolation de la voix pour de vrai (modèles UVR, fichier de 6 s)

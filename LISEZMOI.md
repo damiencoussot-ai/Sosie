@@ -22,6 +22,16 @@ Pour les curieux : le moteur se trouve dans `%LOCALAPPDATA%\Programs\Sosie\moteu
 - **Voix d'essai** : onglet 🎤 Voix → « 🧪 Ajouter les voix d'essai ». Trois voix prêtes en 1 à 2 minutes (naturelle, grave, aiguë) pour tester Faire parler, la soundboard et la voix en direct sans enregistrer personne. C'est la voix de démonstration fournie avec Chatterbox (licence MIT).
 - **Enregistrer quand tu veux** (onglet 🎮 En jeu) : Sosie garde en mémoire les 30 dernières secondes de ce que tu entends (Discord, jeu…) et de ton micro. N'importe où, même en plein Discord : **ctrl+alt+r** garde ces 30 secondes, **ctrl+alt+e** démarre puis arrête un enregistrement (30 min max). Un bip confirme. Ensuite, un clic pour l'ajouter à ta soundboard, créer une voix avec, ou changer la voix dedans. Rien n'est écrit sur le disque tant que tu n'appuies pas. Préviens tes potes quand tu les enregistres.
 
+## Nouveautés 1.2
+
+- **⌨️ Taper pour parler** (onglet 🎮 En jeu) : en plein jeu, **ctrl+alt+t** ouvre une petite case par-dessus le jeu. Tu tapes, **Entrée** : la voix choisie le dit dans Discord ou le jeu, et tu reviens au jeu. **Échap** ferme, **↑** reprend une phrase précédente. Jeu en plein écran exclusif : passe-le en « fenêtré sans bordure ».
+- **Push-to-talk** (voix en direct) : « Seulement quand je maintiens une touche » → ta voix n'est transformée que pendant que tu maintiens la touche (ex. **souris4**, **v**, **f8**). Le reste du temps, tes potes entendent ta vraie voix, et la carte graphique se repose pour le jeu.
+- **Antibruit du micro** (voix en direct) : retire le ventilo, le souffle, le clavier lointain avant la transformation. Doux par défaut ; Fort pour une pièce bruyante.
+- **Soundboard en pages** : range tes sons (Rires, Clashs, Mèmes…) dans « ✏️ Modifier mes sons » → Page ; un volume par son.
+- **Replays cherchables** : ce qui est dit dans tes enregistrements est mis par écrit tout seul ; tape un mot pour retrouver l'extrait.
+- **Enregistrements jamais perdus** : Sosie fermé ou PC éteint pendant un ctrl+alt+e ? L'enregistrement est récupéré au prochain lancement (♻️ Récupéré).
+- **Installation plus rapide** (téléchargements en parallèle) et **mise à jour en un clic** quand une nouvelle version est publiée (bouton en haut de la fenêtre).
+
 ## Les 4 onglets
 
 1. **Ajouter une voix** : dépose des vidéos ou des audios (une partie de Call of Duty, des vocaux Discord…), ou enregistre directement le son du PC ou un micro. Clique sur Analyser : Sosie isole la voix, écarte les cris et le bruit, puis sépare les personnes. Écoute les aperçus, coche ton ami, confirme son accord, et c'est terminé. Tu peux compléter une voix plus tard avec d'autres fichiers.

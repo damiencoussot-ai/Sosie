@@ -29,6 +29,7 @@ SR = 48000
 BLOC = SR // 20                    # 50 ms
 DOSSIER_CAPTURES = RACINE / "captures"
 DUREE_MAX_LIBRE = 30 * 60          # enregistrement libre : 30 minutes au plus
+DOSSIER_EN_COURS = DOSSIER_CAPTURES / "en_cours"   # enregistrement libre en cours, récupéré après un arrêt brutal
 MAX_CAPTURES = 200                 # au-delà, les plus anciennes sont effacées
 
 
@@ -133,6 +134,7 @@ class _Source:
                 self.appareil = getattr(appareil, "name", "")
                 with appareil.recorder(samplerate=SR, channels=1, blocksize=BLOC) as r:
                     self.erreur = ""
+                    n = 0
                     while not self.arret.is_set():
                         x = np.asarray(r.record(numframes=BLOC), dtype=np.float32)
                         x = x[:, 0] if x.ndim == 2 else x
@@ -141,6 +143,9 @@ class _Source:
                         with self.verrou_libre:
                             if self.fichier_libre is not None:
                                 self.fichier_libre.write(x)
+                                n += 1
+                                if n % 40 == 0:   # toutes les 2 s : en-tête à jour, rien de perdu si Sosie est coupé
+                                    self.fichier_libre.flush()
             except Exception as e:
                 if not self.arret.is_set():
                     self.erreur = str(e)
@@ -188,6 +193,7 @@ def _ouvrir_micro(nom_prefere: str | None):
 
 class CaptureRapide:
     def __init__(self):
+        self.recuperes = recuperer_enregistrements()
         self.secondes = 30.0
         self.anneau_pc = _Anneau(self.secondes + 5)
         self.anneau_micro = _Anneau(self.secondes + 5)
@@ -310,7 +316,8 @@ class CaptureRapide:
                 return "Active d'abord la capture rapide."
             if self.en_enregistrement:
                 return self.etat()
-            dossier = Path(tempfile.mkdtemp(prefix="sosie_capture_"))
+            dossier = DOSSIER_EN_COURS / time.strftime("%Y-%m-%d_%H-%M-%S")
+            dossier.mkdir(parents=True, exist_ok=True)
             self.libre_fichiers = []
             for s, nom in ((self.src_pc, "pc"), (self.src_micro, "micro")):
                 if s:
@@ -371,10 +378,40 @@ class CaptureRapide:
     def _menage():
         fichiers = sorted(DOSSIER_CAPTURES.glob("*.wav"), key=lambda f: f.stat().st_mtime, reverse=True)
         for f in fichiers[MAX_CAPTURES:]:
+            for x in (f, f.with_suffix(".txt")):
+                try:
+                    x.unlink()
+                except OSError:
+                    pass
+
+
+def recuperer_enregistrements() -> list[str]:
+    """Enregistrements libres interrompus (Sosie fermé ou PC éteint pendant l'enregistrement) :
+    leurs pistes ont été écrites au fur et à mesure, on les mélange en un fichier normal."""
+    faits = []
+    if not DOSSIER_EN_COURS.is_dir():
+        return faits
+    for dossier in sorted(p for p in DOSSIER_EN_COURS.iterdir() if p.is_dir()):
+        pistes = []
+        for f in sorted(dossier.glob("*.wav")):
             try:
-                f.unlink()
-            except OSError:
-                pass
+                if sf.info(f).frames > 0:
+                    pistes.append(f)
+            except Exception as e:
+                log.warning(f"piste illisible {f.name} : {e}")
+        if pistes:
+            DOSSIER_CAPTURES.mkdir(parents=True, exist_ok=True)
+            cible = DOSSIER_CAPTURES / f"enregistrement_{dossier.name}_recupere.wav"
+            try:
+                _melanger_fichiers(pistes, cible)
+                faits.append(str(cible))
+                log.info(f"enregistrement interrompu récupéré : {cible.name}")
+            except Exception as e:
+                log.error(f"récupération de {dossier.name} impossible : {e}")
+                continue
+        import shutil
+        shutil.rmtree(dossier, ignore_errors=True)
+    return faits
 
 
 def lister_captures() -> list[str]:
@@ -418,3 +455,43 @@ def _melanger_fichiers(fichiers: list[Path], cible: Path, bloc_s: float = 10.0):
     finally:
         for l in lecteurs:
             l.close()
+
+
+# ---------------------------------------------------------------- ce qui a été dit (texte cherchable)
+def texte_de(fichier: str) -> str:
+    try:
+        return Path(fichier).with_suffix(".txt").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+class Transcripteur:
+    """En arrière-plan, met par écrit ce qui est dit dans chaque capture (à côté, en .txt), pour pouvoir
+    retrouver un extrait en tapant un mot. Travaille sur le processeur, une capture à la fois, les plus
+    récentes d'abord ; une capture qui échoue n'est pas retentée sans fin."""
+
+    def __init__(self, transcrire):
+        self.transcrire = transcrire        # transcrire(chemin) -> texte
+        self.echecs: set[str] = set()
+        self.en_cours = ""
+        self.actif = threading.Event()
+        threading.Thread(target=self._boucle, daemon=True, name="transcription").start()
+
+    def _boucle(self):
+        while True:
+            self.actif.wait()
+            a_faire = [f for f in lister_captures()
+                       if f not in self.echecs and not Path(f).with_suffix(".txt").exists()]
+            if not a_faire:
+                time.sleep(5)
+                continue
+            f = a_faire[0]
+            self.en_cours = Path(f).name
+            try:
+                texte = self.transcrire(f).strip()
+                Path(f).with_suffix(".txt").write_text(texte or "(rien de compréhensible)", encoding="utf-8")
+            except Exception as e:
+                log.warning(f"transcription de {Path(f).name} : {e}")
+                self.echecs.add(f)
+            finally:
+                self.en_cours = ""

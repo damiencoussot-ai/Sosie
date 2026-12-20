@@ -106,6 +106,16 @@ if not exist env\Scripts\python.exe goto ECHEC_ENV
 :ENV_OK
 set "PY=env\Scripts\python.exe"
 "%PY%" -m pip install --upgrade pip wheel >nul 2>&1
+rem uv : télécharge en parallèle, 2 à 3 fois plus rapide que pip. Si uv manque ou échoue, pip prend le relais.
+rem Son cache reste dans le dossier de Sosie et est vidé à la fin.
+set "UV_CACHE_DIR=%~dp0temp\uv"
+set "UV_LINK_MODE=copy"
+set "UV_HTTP_TIMEOUT=300"
+set "UV_NO_PROGRESS=1"
+set "UV="
+if not exist env\Scripts\uv.exe "%PY%" -m pip install uv==0.14.0 >nul 2>&1
+if exist env\Scripts\uv.exe set "UV=%~dp0env\Scripts\uv.exe"
+if defined UV echo       Installateur rapide uv prêt.
 
 rem ================= [2/7] Moteur de calcul (PyTorch) =================
 echo [2/7] Moteur de calcul pour le mode %MODE% - le plus long : plusieurs minutes...
@@ -116,11 +126,11 @@ if /i "%MODE%"=="nvidia" goto NVIDIA
 goto AMD
 
 :NVIDIA
-"%PY%" -m pip install torch==2.9.1 torchaudio==2.9.1 --index-url https://download.pytorch.org/whl/cu128
+call :UV_TORCH cu128 || "%PY%" -m pip install torch==2.9.1 torchaudio==2.9.1 --index-url https://download.pytorch.org/whl/cu128
 call :VERIF_GPU && goto DEPS_REFAIRE
 echo       Le pilote NVIDIA semble trop ancien : essai avec CUDA 12.6...
 "%PY%" -m pip uninstall -y torch torchaudio >nul 2>&1
-"%PY%" -m pip install torch==2.9.1 torchaudio==2.9.1 --index-url https://download.pytorch.org/whl/cu126
+call :UV_TORCH cu126 || "%PY%" -m pip install torch==2.9.1 torchaudio==2.9.1 --index-url https://download.pytorch.org/whl/cu126
 call :VERIF_GPU && goto DEPS_REFAIRE
 echo [ATTENTION] Carte NVIDIA inutilisable : passage en mode processeur.
 echo             Mets à jour le pilote NVIDIA puis relance installer.bat.
@@ -129,10 +139,17 @@ goto CPU_FORCE
 :AMD
 echo       Cartes compatibles : Radeon RX 7000 / RX 9000 récentes, pilote AMD 26.2.2 ou plus.
 set "R=https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1"
-"%PY%" -m pip install --no-cache-dir "%R%/rocm_sdk_core-7.2.1-py3-none-win_amd64.whl" "%R%/rocm_sdk_devel-7.2.1-py3-none-win_amd64.whl" "%R%/rocm_sdk_libraries_custom-7.2.1-py3-none-win_amd64.whl" "%R%/rocm-7.2.1.tar.gz"
+set "ROCM_PAQUETS="%R%/rocm_sdk_core-7.2.1-py3-none-win_amd64.whl" "%R%/rocm_sdk_devel-7.2.1-py3-none-win_amd64.whl" "%R%/rocm_sdk_libraries_custom-7.2.1-py3-none-win_amd64.whl" "%R%/rocm-7.2.1.tar.gz""
+set "ROCM_TORCH="%R%/torch-2.9.1%%2Brocm7.2.1-cp312-cp312-win_amd64.whl" "%R%/torchaudio-2.9.1%%2Brocm7.2.1-cp312-cp312-win_amd64.whl""
+if not defined UV goto AMD_PIP
+"%UV%" pip install --python "%PY%" --no-cache %ROCM_PAQUETS% && "%UV%" pip install --python "%PY%" --no-cache %ROCM_TORCH% && goto AMD_VERIF
+echo       uv a échoué : nouvel essai avec pip...
+:AMD_PIP
+"%PY%" -m pip install --no-cache-dir %ROCM_PAQUETS%
 if errorlevel 1 goto AMD_KO
-"%PY%" -m pip install --no-cache-dir "%R%/torch-2.9.1%%2Brocm7.2.1-cp312-cp312-win_amd64.whl" "%R%/torchaudio-2.9.1%%2Brocm7.2.1-cp312-cp312-win_amd64.whl"
+"%PY%" -m pip install --no-cache-dir %ROCM_TORCH%
 if errorlevel 1 goto AMD_KO
+:AMD_VERIF
 call :VERIF_GPU && goto DEPS_REFAIRE
 :AMD_KO
 echo [ATTENTION] Carte AMD inutilisable : modèle non pris en charge ou pilote trop ancien.
@@ -145,7 +162,7 @@ rem Déjà la version processeur ? (une version carte graphique ne compte pas)
 :CPU_FORCE
 set MODE=cpu
 "%PY%" -m pip uninstall -y torch torchaudio >nul 2>&1
-"%PY%" -m pip install torch==2.9.1 torchaudio==2.9.1 --index-url https://download.pytorch.org/whl/cpu
+call :UV_TORCH cpu || "%PY%" -m pip install torch==2.9.1 torchaudio==2.9.1 --index-url https://download.pytorch.org/whl/cpu
 if errorlevel 1 goto ECHEC_RESEAU
 
 :DEPS_REFAIRE
@@ -168,10 +185,13 @@ findstr /v /b /c:"chatterbox-tts " /c:"No broken requirements" env\pip_check.txt
 echo       Déjà à jour et vérifié, étape sautée.
 goto ISOLATION
 :DEPS_INSTALLER
+call :UV_DEPS && goto DEPS_FAIT
+if defined UV echo       uv a échoué : nouvel essai avec pip...
 "%PY%" -m pip install --force-reinstall chatterbox-tts==0.1.7 --no-deps
 if errorlevel 1 goto ECHEC_RESEAU
 "%PY%" -m pip install -r requirements.txt -c contraintes.txt
 if errorlevel 1 goto ECHEC_RESEAU
+:DEPS_FAIT
 copy /y env\deps_voulu.txt env\deps_ok.txt >nul
 
 rem ================= [4/7] Isolation de la voix =================
@@ -192,7 +212,7 @@ if exist env_isolation rmdir /s /q env_isolation
 "%PYEXE%" %PYARG% -m venv env_isolation
 env_isolation\Scripts\python.exe -m pip install --upgrade pip >nul 2>&1
 rem audioread : audio-separator l'importe sans le déclarer, et librosa 1.0 ne l'apporte plus
-env_isolation\Scripts\python.exe -m pip install "audio-separator[cpu]" audioread -c contraintes_isolation.txt
+call :UV_ISO || env_isolation\Scripts\python.exe -m pip install "audio-separator[cpu]" audioread -c contraintes_isolation.txt
 if not errorlevel 1 env_isolation\Scripts\python.exe -c "from audio_separator.separator import Separator; import audio_separator.separator.architectures.mdx_separator, audio_separator.separator.architectures.vr_separator"
 if not errorlevel 1 copy /y contraintes_isolation.txt env_isolation\iso_ok.txt >nul
 if errorlevel 1 (
@@ -250,6 +270,8 @@ echo [7/7] Vérification finale...
 "%PY%" -m sosie.diagnostic
 if not exist config.json copy config.exemple.json config.json >nul
 echo %MODE%> mode.txt
+rem le cache de uv a servi : on rend la place sur le disque
+if defined UV "%UV%" cache clean >nul 2>&1
 if not "%MODELES_OK%"=="0" echo ok> installation_ok.txt
 echo.
 echo ==========================================================
@@ -258,6 +280,23 @@ if not "%MODELES_OK%"=="0" echo   Installation terminée ! Lance Sosie avec lanc
 echo ==========================================================
 call :PAUSE
 exit /b 0
+
+rem ---------- Installations rapides avec uv : code 1 si uv est absent ou échoue (pip prend le relais) ----------
+:UV_TORCH
+if not defined UV exit /b 1
+"%UV%" pip install --python "%PY%" torch==2.9.1 torchaudio==2.9.1 --index-url https://download.pytorch.org/whl/%1
+exit /b %errorlevel%
+
+:UV_DEPS
+if not defined UV exit /b 1
+"%UV%" pip install --python "%PY%" --reinstall-package chatterbox-tts chatterbox-tts==0.1.7 --no-deps || exit /b 1
+"%UV%" pip install --python "%PY%" -r requirements.txt -c contraintes.txt
+exit /b %errorlevel%
+
+:UV_ISO
+if not defined UV exit /b 1
+"%UV%" pip install --python env_isolation\Scripts\python.exe "audio-separator[cpu]" audioread -c contraintes_isolation.txt
+exit /b %errorlevel%
 
 rem ---------- Pause, sauf quand Sosie.exe installe lui-même : personne à qui la demander ----------
 :PAUSE
