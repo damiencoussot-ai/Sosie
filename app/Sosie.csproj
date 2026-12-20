@@ -13,7 +13,7 @@
     <RootNamespace>Sosie</RootNamespace>
     <ApplicationIcon>Ressources\Sosie.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.2.0</Version>
+    <Version>1.2.1</Version>
     <Product>Sosie</Product>
     <Company>Damien Coussot</Company>
     <Copyright>Damien Coussot</Copyright>

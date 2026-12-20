@@ -169,7 +169,7 @@ jobs:
   moteur:
     # installer.bat pour de vrai sur un Windows neuf (mode processeur, modèles non téléchargés), puis l'interface
     runs-on: windows-latest
-    timeout-minutes: 150
+    timeout-minutes: 200
     steps:
       - uses: actions/checkout@v4
 
@@ -255,6 +255,16 @@ jobs:
           $env:HF_HOME = "$PWD\modeles\hf"; $env:PYTHONIOENCODING = 'utf-8'
           env\Scripts\python.exe -c "from sosie.moteur import Moteur, lister_profils, references; print(Moteur().creer_voix_essai()); p = lister_profils(); print(p, [len(references(x)) for x in p]); assert len(p) == 9 and all(len(references(x)) >= 2 for x in p)"
           if ($LASTEXITCODE -ne 0) { throw "Création des voix d'essai en échec" }
+
+      - name: Parcours complet comme un utilisateur (générer, créer une voix, changer une voix, retranscrire)
+        shell: pwsh
+        timeout-minutes: 60
+        run: |
+          $env:HF_HOME = "$PWD\modeles\hf"; $env:PYTHONIOENCODING = 'utf-8'
+          New-Item -ItemType Directory -Force temp | Out-Null
+          $env:TEMP = "$PWD\temp"; $env:TMP = "$PWD\temp"
+          env\Scripts\python.exe essais\parcours_complet.py
+          if ($LASTEXITCODE -ne 0) { throw "Parcours complet en échec" }
 
       - name: Démarrage de l'interface (comme Sosie.exe)
         shell: pwsh

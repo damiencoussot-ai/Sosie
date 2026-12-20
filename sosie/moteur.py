@@ -280,6 +280,13 @@ PHRASES_ESSAI = [
 ]
 
 
+def audio_whisper(chemin) -> np.ndarray:
+    """Le son tel que Whisper l'attend (16 kHz, mono). On le décode nous-mêmes : faster-whisper 1.2 passe
+    à PyAV une option que PyAV 15+ a retirée (« metadata_errors »), ce qui plantait toute écoute."""
+    audio, _ = librosa.load(str(chemin), sr=16000, mono=True)
+    return audio.astype(np.float32)
+
+
 def transposer_bande(audio: np.ndarray, sr: int, demi_tons: float) -> np.ndarray:
     """Comme une bande lue plus vite ou plus lentement : hauteur et timbre bougent ensemble,
     sans les artefacts d'un changement de hauteur seul."""
@@ -502,7 +509,7 @@ class Moteur:
                 if i % 10 == 0:
                     avance(0.5 + 0.3 * i / len(segments), f"Vérification des passages {i}/{len(segments)}…")
                 with self.verrou:
-                    segs, _ = self.whisper.transcribe(str(p), language="fr", beam_size=1, vad_filter=False)
+                    segs, _ = self.whisper.transcribe(audio_whisper(p), language="fr", beam_size=1, vad_filter=False)
                     segs = list(segs)
                 texte = " ".join(s.text.strip() for s in segs).strip()
                 if not segs or not texte:
@@ -766,7 +773,7 @@ class Moteur:
 
     def noter(self, fichier: Path, texte_attendu: str, profil: str) -> tuple[str, float, float, float]:
         with self.verrou:
-            segs, _ = self.whisper.transcribe(str(fichier), language="fr", beam_size=5)
+            segs, _ = self.whisper.transcribe(audio_whisper(fichier), language="fr", beam_size=5)
             transcription = " ".join(s.text.strip() for s in segs)
         attendu, entendu = mots(texte_attendu), mots(normaliser(transcription, prononciations={}))
         intell = difflib.SequenceMatcher(None, attendu, entendu).ratio() if attendu else 0.0

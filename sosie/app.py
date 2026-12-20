@@ -29,7 +29,8 @@ capture = CaptureRapide()
 
 
 def _transcrire_capture(fichier: str) -> str:
-    segs, _ = moteur.whisper.transcribe(fichier, language="fr", beam_size=1, vad_filter=True)
+    from .moteur import audio_whisper
+    segs, _ = moteur.whisper.transcribe(audio_whisper(fichier), language="fr", beam_size=1, vad_filter=True)
     return " ".join(s.text.strip() for s in segs)
 
 

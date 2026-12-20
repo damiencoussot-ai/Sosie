@@ -16,7 +16,15 @@ RACINE = Path(__file__).resolve().parent.parent
 DOSSIER_JOURNAUX = RACINE / "journaux"
 FICHIER_ERREURS = DOSSIER_JOURNAUX / "sosie.log"
 FICHIER_GENERATIONS = DOSSIER_JOURNAUX / "generations.jsonl"
-VERSION = "0.3-test"
+def _version() -> str:
+    """La version de Sosie, écrite par Sosie.exe après une installation réussie."""
+    try:
+        return (RACINE / "version_installee.txt").read_text(encoding="utf-8").strip() or "?"
+    except OSError:
+        return "? (lancé sans Sosie.exe)"
+
+
+VERSION = _version()
 
 DOSSIER_JOURNAUX.mkdir(exist_ok=True)
 log = logging.getLogger("sosie")
