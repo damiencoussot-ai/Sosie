@@ -16,8 +16,8 @@ from .capture import DOSSIER_CAPTURES, CaptureRapide, Transcripteur, lister_capt
 from .enregistreur import Enregistreur
 from .taper import TaperPourParler
 from .journal import log, rapport_diagnostic
-from .moteur import (DOSSIER_PADS, USAGE_PRIVE, Moteur, nettoyer_temporaires, diagnostic, isolation_disponible,
-                     lister_profils, supprimer_profil)
+from .moteur import (ANNULATION, DOSSIER_PADS, USAGE_PRIVE, Moteur, nettoyer_temporaires, diagnostic,
+                     isolation_disponible, lister_profils, supprimer_profil, verifier_annulation)
 from .style import CSS, THEME, entete
 from .soundboard import (Soundboard, ajouter_pad, charger_pads, modifier_pad,
                          reglages, sauver_reglages, supprimer_pad)
@@ -219,8 +219,11 @@ class Avancement:
 
     _TEMPS_ETAPE = re.compile(r"\s*·\s*(environ [^·]*restantes?|calcul du temps restant…)")
 
-    def __init__(self, progress, mesure_apres: float = 0.06):
+    def __init__(self, progress, mesure_apres: float = 0.06, nom: str = "opération"):
+        ANNULATION.clear()              # une nouvelle opération repart sans l'annulation de la précédente
         self.progress = progress
+        self.nom = nom
+        self.etape = ""
         self.debut = time.time()
         self.fait = 0.0
         self.mesure_apres = mesure_apres
@@ -241,9 +244,15 @@ class Avancement:
         return f"fini dans {duree} (vers {fin})"
 
     def __call__(self, x, desc: str | None = None, **kw):
+        verifier_annulation()           # « ⏹ Annuler » : arrêt propre au prochain point d'avancement
         x = max(self.fait, min(0.999, float(x or 0)))
         self.fait = x
         etape = self._TEMPS_ETAPE.sub("", desc or "").rstrip(" ·…") or "En cours"
+        # journal : durée de chaque étape, pour savoir ce qui est lent sur un PC donné
+        nom_etape = re.sub(r"[\d/]+", "", etape.split(" · ")[0]).strip()
+        if nom_etape != self.etape:
+            log.info(f"{self.nom} : « {nom_etape} » à {time.time() - self.debut:.0f} s ({int(x * 100)} %)")
+            self.etape = nom_etape
         reste = 100 - int(x * 100)
         self.progress(x, desc=f"{etape} · reste {reste} % · {self.texte_temps(x)}", **kw)
 
@@ -251,8 +260,9 @@ class Avancement:
 def ui_analyser(fichiers, enregistrements, isoler_voix, verifier, seuil, progress=gr.Progress()):
     tous = [f if isinstance(f, str) else f.name for f in (fichiers or [])] + list(enregistrements or [])
     try:
-        analyse = moteur.analyser(tous, isoler_voix, verifier,
-                                  progress if isinstance(progress, Avancement) else Avancement(progress))
+        av = progress if isinstance(progress, Avancement) else Avancement(progress, nom="analyse")
+        analyse = moteur.analyser(tous, isoler_voix, verifier, av)
+        log.info(f"analyse terminée en {time.time() - av.debut:.0f} s")
         if abs(float(seuil) - analyse["seuil"]) > 1e-6:
             analyse = moteur.regrouper(analyse, float(seuil))
     except Exception as e:
@@ -433,7 +443,8 @@ def ui_changer(fichier, enregistrements, profil, garder_fond, effet, progress=gr
                              (enregistrements[-1] if enregistrements else None)] if c and os.path.exists(c)]
     source = max(candidats, key=os.path.getmtime) if candidats else None
     try:
-        r = moteur.changer_voix(source, profil, garder_fond, True, Avancement(progress), usage=USAGE_PRIVE, effet=effet)
+        r = moteur.changer_voix(source, profil, garder_fond, True, Avancement(progress, nom="changement de voix"),
+                                usage=USAGE_PRIVE, effet=effet)
     except Exception as e:
         raise _erreur(e)
     return r["bilan"].replace("\n", "\n\n"), r["audio"], gr.update(value=r["video"], visible=bool(r["video"])), r
@@ -1038,7 +1049,10 @@ def ui_discord_ecouter(enregistrements, progress=gr.Progress()):
         raise gr.Error(msg)
     debut = _t.time()
     try:
+        ANNULATION.clear()
         while (ecoule := _t.time() - debut) < DUREE_DISCORD:
+            if ANNULATION.is_set():
+                raise gr.Error("⏹ Écoute annulée.")
             progress(ecoule / DUREE_DISCORD,
                      desc=f"🎧 J'écoute Discord… encore {int(DUREE_DISCORD - ecoule)} s. Fais parler ton pote "
                           "(il raconte sa journée, il lit un texte). Toi, coupe ton micro.")
@@ -1443,7 +1457,9 @@ with gr.Blocks(title="Sosie") as app:
                         "Sosie fait le tri tout seul.")
             fichiers = gr.File(label="Glisse ses enregistrements ici (audio ou vidéo)", file_count="multiple", height=150)
             acc_enreg_voix = bloc_enregistreur(enregistrements_voix)
-            bouton_analyser = gr.Button("🔍 Analyser", variant="primary", size="lg")
+            with gr.Row():
+                bouton_analyser = gr.Button("🔍 Analyser", variant="primary", size="lg", scale=4)
+                bouton_annuler_analyse = gr.Button("⏹ Annuler", size="lg", scale=1)
             # assez haut pour que la barre d'avancement (pourcentage, temps restant) se voie bien sous le bouton
             rapport = gr.Markdown(min_height=110)
             bouton_essai_2 = gr.Button("🧪 Ajouter ou refaire les voix d'essai", size="sm")
@@ -1530,6 +1546,7 @@ with gr.Blocks(title="Sosie") as app:
                 profil_vc = gr.Dropdown(lister_profils(), label="Voix à mettre", scale=2)
                 effet_vc = gr.Dropdown(EFFETS, value="Aucun", label="Effet de personnage", scale=1)
                 bouton_vc = gr.Button("🎭 Changer la voix", variant="primary", size="lg", scale=1)
+                bouton_annuler_vc = gr.Button("⏹ Annuler", size="lg", scale=0, min_width=110)
             bilan_vc = gr.Markdown()
             video_vc = gr.Video(label="Résultat vidéo", visible=False)
             audio_vc = gr.Audio(type="filepath", label="Résultat audio")
@@ -1758,9 +1775,9 @@ with gr.Blocks(title="Sosie") as app:
     app.load(lambda: gr.update(visible=direct_disponible()), None, bloc_direct)
 
     # Voix
-    bouton_analyser.click(ui_analyser, [fichiers, enregistrements_voix, isoler_voix, verifier, seuil_voix],
-                          [rapport, analyse_state, choisis] + apercus, show_progress="full",
-                          show_progress_on=[rapport])
+    evt_analyse = bouton_analyser.click(ui_analyser, [fichiers, enregistrements_voix, isoler_voix, verifier, seuil_voix],
+                                        [rapport, analyse_state, choisis] + apercus, show_progress="full",
+                                        show_progress_on=[rapport])
     bouton_regrouper.click(ui_regrouper, [analyse_state, seuil_voix], [rapport, analyse_state, choisis] + apercus)
     bouton_creer.click(ui_creer, [nom, analyse_state, choisis, accord, usages, note],
                        [resultat_creation, profil, profil_vc, profil_applio, profil_suppr, profil_direct,
@@ -1788,8 +1805,15 @@ with gr.Blocks(title="Sosie") as app:
         lambda: gr.update(choices=choix_pads()), None, pad_choix).then(plus_un, pads_version, pads_version)
 
     # Changer une voix
-    bouton_vc.click(ui_changer, [fichier_vc, enregistrements_vc, profil_vc, garder_fond, effet_vc],
-                    [bilan_vc, audio_vc, video_vc, resultat_vc])
+    evt_vc = bouton_vc.click(ui_changer, [fichier_vc, enregistrements_vc, profil_vc, garder_fond, effet_vc],
+                             [bilan_vc, audio_vc, video_vc, resultat_vc])
+
+    def _annuler():
+        ANNULATION.set()       # le calcul en cours (isolation comprise) s'arrête dans la seconde
+        log.info("annulation demandée")
+        return "⏹ Annulé. Tu peux relancer quand tu veux."
+
+    bouton_annuler_vc.click(_annuler, None, bilan_vc, cancels=[evt_vc])
     bouton_vc_garder.click(ui_changer_garder, [resultat_vc, profil_vc, nom_vc], [msg_vc, pads_tab]).then(
         lambda: gr.update(choices=choix_pads()), None, pad_choix).then(plus_un, pads_version, pads_version)
 
@@ -1820,8 +1844,10 @@ with gr.Blocks(title="Sosie") as app:
     app.load(lambda: (_apparence_mode_jeu()[0], _mode_jeu["message"]), None, [bouton_mode_jeu, msg_mode_jeu])
 
     # ------------------------------------------------ 🎧 voix d'un pote depuis Discord
-    bouton_discord.click(ui_discord_ecouter, enregistrements_voix,
-                         [enregistrements_voix, rapport, analyse_state, choisis] + apercus, show_progress_on=[rapport])
+    evt_discord = bouton_discord.click(ui_discord_ecouter, enregistrements_voix,
+                                       [enregistrements_voix, rapport, analyse_state, choisis] + apercus,
+                                       show_progress_on=[rapport])
+    bouton_annuler_analyse.click(_annuler, None, rapport, cancels=[evt_analyse, evt_discord])
 
     # ------------------------------------------------ 🚀 assistant du premier lancement
     vue_assistant = [etape_assistant, titre_assistant, assistant_1, assistant_2, html_discord,

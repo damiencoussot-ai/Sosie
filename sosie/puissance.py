@@ -22,7 +22,7 @@ NIVEAUX = {
 # ce que chaque niveau change
 REGLAGES = {
     #             essais par phrase, part des cœurs pour Whisper, modèles gardés en mémoire graphique, priorité basse
-    "puissant":  {"prises": 4, "part_coeurs": 0.5, "garder_modeles": True, "priorite_basse": False},
+    "puissant":  {"prises": 4, "part_coeurs": 0.75, "garder_modeles": True, "priorite_basse": False},
     "equilibre": {"prises": 3, "part_coeurs": 0.5, "garder_modeles": False, "priorite_basse": True},
     "leger":     {"prises": 2, "part_coeurs": 0.34, "garder_modeles": False, "priorite_basse": True},
 }

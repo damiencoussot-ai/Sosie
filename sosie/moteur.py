@@ -43,6 +43,22 @@ ISOLATION_CPU_FORCEE = RACINE / "isolation_processeur.txt"
 ISOLATION_EN_PANNE = RACINE / "isolation_en_panne.txt"
 
 
+# bouton « ⏹ Annuler » : les longues opérations le vérifient souvent et s'arrêtent proprement
+ANNULATION = threading.Event()
+
+
+class Annule(ValueError):
+    """L'utilisateur a annulé. ValueError : Sosie l'affiche comme un message, pas comme une panne."""
+
+    def __init__(self):
+        super().__init__("⏹ Annulé.")
+
+
+def verifier_annulation():
+    if ANNULATION.is_set():
+        raise Annule()
+
+
 class IsolationImpossible(Exception):
     """L'isolation ne répond pas sur ce PC : l'analyse continue sans elle."""
 
@@ -207,6 +223,10 @@ def _executer_suivi(cmd: list[str], delai: float, durees: list[float], progressi
             pass
         if p.poll() is not None and lignes.empty():
             break
+        if ANNULATION.is_set():
+            p.kill()
+            log.info("isolation annulée")
+            return subprocess.CompletedProcess(cmd, 130, "".join(sortie), "annulé")
         if bloque_apres and time.time() - derniere_avancee > bloque_apres:
             p.kill()
             # les dernières lignes contiennent l'endroit exact où Python est bloqué (faulthandler)
@@ -274,6 +294,8 @@ def isoler(wavs: list[Path], dossier: Path, progression=None) -> list[tuple[Path
             raise IsolationImpossible("figée sur la carte graphique et sur le processeur")
     else:
         r = _executer(cmd, delai=max(1800, 6 * duree), cwd=RACINE, env_sup=None if carte_ok else cpu)
+    if r.returncode == 130:
+        raise Annule()
     if r.returncode == 124:
         raise ValueError(f"L'isolation de la voix a pris trop de temps ({duree/60:.0f} min de son). "
                          "Découpe la vidéo en morceaux de 10 à 20 minutes, ou décoche « Retirer le son du jeu ».")

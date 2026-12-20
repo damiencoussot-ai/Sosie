@@ -50,6 +50,12 @@ Pour les curieux : le moteur se trouve dans `%LOCALAPPDATA%\Programs\Sosie\moteu
 - **Assistant du premier lancement** : 3 écrans (le micro virtuel VB-Cable, ta première voix, le réglage de Discord avec un schéma).
 - **Mode 😊 Simple / 🛠️ Expert** (en haut à droite) : en simple, seulement l'essentiel ; en expert, tous les réglages (latence, seuils, périphériques, puissance…).
 
+## Nouveautés 1.3.5
+
+- **Bouton ⏹ Annuler** à côté de « Analyser » et de « Changer la voix » : arrête tout de suite le calcul en cours (isolation comprise). Avant, une analyse bloquée faisait attendre la suivante.
+- Sur un PC puissant, la vérification des passages utilise 3/4 du processeur au lieu de la moitié : plus rapide.
+- Le journal note la durée de chaque étape de l'analyse, pour repérer ce qui est lent.
+
 ## Nouveautés 1.3.4
 
 - L'isolation figée est détectée plus vite (environ 2 min 30 au lieu de 4 à 5 min), aussi sur le processeur. Si elle se fige partout, l'analyse continue sans elle au lieu d'attendre 30 min, et les analyses suivantes sautent directement cette étape (jusqu'à la prochaine version de Sosie, qui réessaie).
