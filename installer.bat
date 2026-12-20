@@ -7,6 +7,8 @@ if not defined SOSIE_AUTO if not "%SOSIE_FENETRE%"=="1" (
 )
 setlocal
 chcp 65001 >nul
+rem Windows PowerShell doit charger SES modules, même si l'installation est lancée depuis PowerShell 7
+set "PSModulePath="
 title Installation de Sosie
 cd /d "%~dp0"
 rem Repère « tout est prêt » : effacé ici, réécrit seulement si tout réussit
