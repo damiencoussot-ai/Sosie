@@ -1110,6 +1110,8 @@ class Moteur:
         # Voix entraînée : une seule passe, sur le résultat retenu (pas sur chaque prise : bien plus rapide)
         if avec_rvc and prises and not prises[0].rejet:
             fini = travail / "voix_entrainee.wav"
+            if progression:
+                progression(0.95, desc="Passage par la voix entraînée")
             if self.voix_entrainee(Path(prises[0].fichier), fini, profil):
                 audio, sr_e = librosa.load(fini, sr=None, mono=True)
                 sf.write(fini, filigrane(finaliser(audio, sr_e), SR_SORTIE), SR_SORTIE)
@@ -1119,7 +1121,7 @@ class Moteur:
         valides = sum(1 for p in prises if not p.rejet)
         bilan = (f"{len(phrases)} phrase(s) · {self.prises_faites} prise(s) "
                  f"(au plus {nb_prises} par phrase) · {time.time()-t0:.0f} s sur "
-                 f"{self.appareil.upper()} · RVC {'appliqué' if rvc_ok else 'non appliqué'} · {valides} valide(s)")
+                 f"{self.appareil.upper()} · voix entraînée {'appliquée' if rvc_ok else 'non utilisée'} · {valides} valide(s)")
         if prises[0].rejet:
             bilan += "\nRésultat imparfait : relance, ou reformule la phrase plus simplement."
         return prises, texte_lu, bilan

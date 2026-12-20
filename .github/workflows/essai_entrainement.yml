@@ -5,7 +5,7 @@ name: Essai entraînement
 
 on:
   push:
-    branches: [ entrainement ]
+    branches: [ entrainement, main ]
   workflow_dispatch:
 
 concurrency:
