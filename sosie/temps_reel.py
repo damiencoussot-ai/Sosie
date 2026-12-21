@@ -129,11 +129,19 @@ class TempsReel:
         self.profil = ""
         self.moteur = ""
         self.alerte = ""
+        self.en_pause = False       # modèle chargé, son coupé : relancer la même voix est instantané
+        self.cle = None             # réglages du moteur en cours (pour savoir si on peut le reprendre)
+        self.nb_pret = 0
+        self.minuteur: threading.Timer | None = None
+
+    @property
+    def vivant(self) -> bool:
+        p = self.proc
+        return p is not None and p.poll() is None
 
     @property
     def actif(self) -> bool:
-        p = self.proc
-        return p is not None and p.poll() is None
+        return self.vivant and not self.en_pause
 
     def regler_ecoute(self, volume: float) -> bool:
         """Volume du retour de ta voix transformée dans le casque, sans couper la voix (0 = muet).
@@ -175,6 +183,29 @@ class TempsReel:
         if moteur is None:
             raise ValueError("Le moteur de voix en direct n'est pas installé : relance installer.bat "
                              "(il faut une carte graphique NVIDIA ou AMD).")
+        cle = (moteur, profil, micro, sortie, ecoute or "", int(demi_tons), bool(ptt), antibruit, reactivite,
+               _empreinte_voix(profil))
+        if self.vivant and self.en_pause and self.cle == cle:
+            # même voix, mêmes appareils : le modèle est déjà chargé et calibré, on rouvre juste le son
+            yield "⏳ Reprise de la voix…"
+            avant = self.nb_pret
+            if moteur == "seedvc":
+                self.envoyer(f"ecoute {float(volume_ecoute):.2f}")
+            if moteur == "rvc" and fidelite is not None:
+                self.envoyer(f"index {float(fidelite):.2f}")
+            self.envoyer("reprendre")
+            debut = time.time()
+            while time.time() - debut < 15 and self.vivant:
+                if self.nb_pret > avant:
+                    self._annuler_minuteur()
+                    self.en_pause = False
+                    log.info(f"voix en direct « {profil} » reprise en {time.time() - debut:.1f} s")
+                    yield f"🟢 EN DIRECT : tu parles avec la voix de « {profil} » (reprise instantanée)."
+                    return
+                if any(l.startswith("ERREUR_REPRISE") for l in self.lignes[-5:]):
+                    break
+                time.sleep(0.1)
+            log.warning("reprise de la voix en direct impossible : redémarrage complet")
         self.arreter()
         self.moteur = moteur
         fichier = Path(tempfile.mkdtemp(prefix="sosie_direct_")) / "reglages.json"
@@ -213,7 +244,10 @@ class TempsReel:
             commande = [modele["python"], str(RACINE / "temps_reel_applio.py"), str(fichier)]
             dossier = modele["applio"]
             env_sup = {}
+        reglages["cache_calibrage"] = str(RACINE / "calibrage_direct.json")
         fichier.write_text(json.dumps(reglages, ensure_ascii=False), encoding="utf-8")
+        self.cle = cle
+        self.en_pause = False
 
         options = {}
         if os.name == "nt":
@@ -231,6 +265,8 @@ class TempsReel:
             for ligne in proc.stdout:
                 ligne = ligne.rstrip()
                 if ligne:
+                    if ligne.startswith("PRET"):
+                        self.nb_pret += 1
                     self.lignes.append(ligne)
                     del self.lignes[:-200]          # garde seulement les dernières lignes
                     if ligne.startswith("ERREUR") or ("Error" in ligne and not ligne.startswith("ALERTE")):
@@ -275,7 +311,30 @@ class TempsReel:
         self.arreter()
         raise RuntimeError("Le modèle a mis trop de temps à charger.")
 
-    def arreter(self) -> str:
+    def _liberer_si_en_pause(self):
+        if self.en_pause:
+            log.info("voix en direct restée en pause : modèle libéré")
+            self.arreter()
+
+    def _annuler_minuteur(self):
+        if self.minuteur:
+            self.minuteur.cancel()
+            self.minuteur = None
+
+    def arreter(self, garder: bool = False, garder_minutes: float = 15.0) -> str:
+        """garder=True : le son est coupé mais le modèle reste prêt (relance instantanée) ; il est libéré
+        tout seul après garder_minutes sans reprise. Sinon : arrêt complet, mémoire de la carte rendue."""
+        if garder and self.vivant and self.moteur in ("seedvc", "rvc"):
+            if not self.en_pause:
+                self.envoyer("pause")
+                self.en_pause = True
+                self._annuler_minuteur()
+                self.minuteur = threading.Timer(garder_minutes * 60, self._liberer_si_en_pause)
+                self.minuteur.daemon = True
+                self.minuteur.start()
+            return "🔴 Voix en direct arrêtée : ta vraie voix repasse. (Elle reste prête : la relancer est instantané.)"
+        self._annuler_minuteur()
+        self.en_pause = False
         p, self.proc = self.proc, None             # une seule fois, même si deux arrêts arrivent ensemble
         if not p:
             return "La voix en direct n'était pas lancée."
@@ -289,6 +348,17 @@ class TempsReel:
         if p.poll() is None:
             p.kill()
         return "🔴 Voix en direct arrêtée."
+
+
+def _empreinte_voix(profil: str) -> float:
+    """Change quand la voix change (nouveaux passages, entraînement) : on ne reprend pas un modèle périmé."""
+    from .moteur import DOSSIER_VOIX
+    dossier = DOSSIER_VOIX / profil
+    try:
+        return max([f.stat().st_mtime for f in dossier.glob("reference_*.wav")]
+                   + [f.stat().st_mtime for f in (dossier / "modele").glob("*")] + [0.0])
+    except OSError:
+        return 0.0
 
 
 class PoussePourParler:

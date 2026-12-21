@@ -56,6 +56,9 @@ for debut in range(0, len(parole) - conv.block, conv.block):
     s = niveau.traiter(conv.traiter(bloc_audio), voix=True)
     assert len(s) == conv.block, (len(s), conv.block)
     sorties.append(s)
+# pause puis reprise (bouton Arrêter puis Activer) : tampons remis à zéro, la conversion repart
+conv.reinitialiser()
+assert len(conv.traiter(parole[: conv.block])) == conv.block
 # push-to-talk relâché : la vraie voix passe telle quelle
 assert np.allclose(conv.traiter(parole[: conv.block], transformer=False), parole[: conv.block])
 sortie = np.concatenate(sorties)

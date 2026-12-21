@@ -246,6 +246,13 @@ class Convertisseur:
         self.fondu_sortant = 1 - self.fondu_entrant
         self.derniere_voix = 0.0
 
+    def reinitialiser(self):
+        """Après une pause : pas de reste de l'ancienne phrase au début de la suivante."""
+        self.entree[:] = 0
+        self.entree_16k[:] = 0
+        self.sola[:] = 0
+        self.derniere_voix = 0.0
+
     def traiter(self, bloc: np.ndarray, maintenant: float | None = None, transformer: bool = True) -> np.ndarray:
         """transformer=False (push-to-talk relâché) : la vraie voix passe telle quelle, sans calcul sur la
         carte graphique (le jeu garde toute sa puissance) ; le contexte reste à jour pour repartir net."""
@@ -341,6 +348,37 @@ def calibrer(fabrique, sr, mesurer, journal=print, prompt_max: float = 5.0, regl
                        "Utilise « Dire en jeu maintenant » à la place.")
 
 
+# --------------------------------------------------------------------------- mémoire du calibrage
+def _cache(cfg: dict) -> dict:
+    try:
+        with open(cfg["cache_calibrage"], encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _retenir(cfg: dict, cle: str, valeur):
+    """Le réglage trouvé pour CETTE carte est gardé : les démarrages suivants sautent le calibrage complet."""
+    if not cfg.get("cache_calibrage"):
+        return
+    try:
+        cache = _cache(cfg)
+        cache[cle] = valeur
+        tmp = cfg["cache_calibrage"] + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cache, f)
+        os.replace(tmp, cfg["cache_calibrage"])
+    except Exception as e:
+        print(f"calibrage non gardé : {e}", flush=True)
+
+
+def _nom_carte(torch) -> str:
+    try:
+        return torch.cuda.get_device_name(0) if torch.cuda.is_available() else "processeur"
+    except Exception:
+        return "?"
+
+
 # --------------------------------------------------------------------------- voix entraînée (RVC)
 class ConvertisseurRVC:
     """Voix ENTRAÎNÉE (modèle RVC appris par Sosie, moteur temps réel d'Applio) : bien plus fidèle que la
@@ -354,6 +392,15 @@ class ConvertisseurRVC:
         vc.extra_frame = int(extra * sr)
         vc.vc_model.realloc(self.block, vc.extra_frame, vc.crossfade_frame, vc.sola_search_frame)
         vc.generate_strength()
+
+    def reinitialiser(self):
+        """Après une pause : pas de reste de l'ancienne phrase au début de la suivante."""
+        for b in (self.vc.vc_model.audio_buffer, self.vc.vc_model.convert_buffer, self.vc.vc_model.pitch_buffer,
+                  self.vc.vc_model.pitchf_buffer, self.vc.sola_buffer):
+            try:
+                b.zero_()
+            except Exception:
+                pass
 
     def traiter(self, bloc: np.ndarray, maintenant: float | None = None, transformer: bool = True) -> np.ndarray:
         bloc = np.asarray(bloc, dtype=np.float32)[: self.block]
@@ -416,8 +463,15 @@ def charger_rvc(cfg: dict):
             torch.cuda.synchronize()
         return (time.perf_counter() - t0) / 3
 
-    print("CALIBRAGE en cours (quelques secondes)", flush=True)
-    extra, bloc_s = calibrer_rvc(mesurer, reactivite=cfg.get("reactivite", "equilibree"))
+    reactivite = cfg.get("reactivite", "equilibree")
+    cle = f"rvc|{reactivite}|{_nom_carte(torch)}"
+    connu = _cache(cfg).get(cle)
+    if connu and mesurer(*connu) < MARGE_RVC * connu[1]:
+        extra, bloc_s = connu                   # réglage déjà trouvé, juste vérifié : démarrage bien plus rapide
+    else:
+        print("CALIBRAGE en cours (quelques secondes)", flush=True)
+        extra, bloc_s = calibrer_rvc(mesurer, reactivite=reactivite)
+        _retenir(cfg, cle, [extra, bloc_s])
     conv = ConvertisseurRVC(vc, sr, bloc_s, extra, reglages)
     for buffer in (vc.vc_model.audio_buffer, vc.vc_model.convert_buffer, vc.vc_model.pitch_buffer,
                    vc.vc_model.pitchf_buffer, vc.sola_buffer):
@@ -469,9 +523,21 @@ def charger_seedvc(cfg: dict):
         return (time.perf_counter() - t0) / 3
 
     print("CALIBRAGE en cours (quelques secondes)", flush=True)
-    bloc_s, pas, c = calibrer(Convertisseur, sr, mesurer, prompt_max=prompt_max,
-                              regler_prompt=lambda p: reglage.update(prompt=p),
-                              reactivite=cfg.get("reactivite", "equilibree"))
+    reactivite = cfg.get("reactivite", "equilibree")
+    cle = f"seedvc|{reactivite}|{_nom_carte(torch)}|{round(prompt_max)}"
+    connu = _cache(cfg).get(cle)
+    trouve = None
+    if connu:
+        bloc_c, pas_c, cfg_c, prompt_c = connu
+        reglage.update(prompt=min(prompt_c, prompt_max))
+        if mesurer(bloc_c, pas_c, cfg_c) < MARGE * bloc_c:
+            trouve = (bloc_c, pas_c, cfg_c)     # réglage déjà trouvé pour cette carte, juste vérifié
+    if trouve:
+        bloc_s, pas, c = trouve
+    else:
+        bloc_s, pas, c = calibrer(Convertisseur, sr, mesurer, prompt_max=prompt_max,
+                                  regler_prompt=lambda p: reglage.update(prompt=p), reactivite=reactivite)
+        _retenir(cfg, cle, [bloc_s, pas, c, reglage["prompt"]])
     reglage.update(pas=pas, cfg=c)
     conv = Convertisseur(infer, sr, bloc_s)
     delai = int((2 * bloc_s + 0.02) * 1000 + 100)
@@ -591,20 +657,40 @@ def main():
                 pousser(a_ecouter, sortie)
     threading.Thread(target=travail, daemon=True).start()
 
-    flux = [ouvrir(sd, cfg["micro"], True, samplerate=sr, channels=1, blocksize=conv.block, dtype="float32",
-                   callback=rappel_micro),
-            ouvrir(sd, cfg["sortie"], False, samplerate=sr, channels=2, blocksize=conv.block, dtype="float32",
-                   callback=lecteur(a_jouer, 1.0))]
-    if ecoute_voulue:
-        try:
-            flux.append(ouvrir(sd, cfg["ecoute"], False, samplerate=sr, channels=2, blocksize=conv.block,
-                               dtype="float32", callback=lecteur(a_ecouter, volume_ecoute)))
-        except Exception as e:
-            # le retour dans le casque n'est qu'un confort : la voix part quand même chez les potes
-            i_mon = None
-            print(f"ALERTE ecoute_indisponible {e}", flush=True)
-    for f in flux:
-        f.start()
+    def ouvrir_flux():
+        nonlocal i_mon
+        i_mon = True if ecoute_voulue else None
+        liste = [ouvrir(sd, cfg["micro"], True, samplerate=sr, channels=1, blocksize=conv.block, dtype="float32",
+                        callback=rappel_micro),
+                 ouvrir(sd, cfg["sortie"], False, samplerate=sr, channels=2, blocksize=conv.block, dtype="float32",
+                        callback=lecteur(a_jouer, 1.0))]
+        if ecoute_voulue:
+            try:
+                liste.append(ouvrir(sd, cfg["ecoute"], False, samplerate=sr, channels=2, blocksize=conv.block,
+                                    dtype="float32", callback=lecteur(a_ecouter, volume_ecoute)))
+            except Exception as e:
+                # le retour dans le casque n'est qu'un confort : la voix part quand même chez les potes
+                i_mon = None
+                print(f"ALERTE ecoute_indisponible {e}", flush=True)
+        for f in liste:
+            f.start()
+        return liste
+
+    def fermer_flux(liste):
+        for f in liste:
+            try:
+                f.stop()
+                f.close()
+            except Exception:
+                pass
+        for q in (a_traiter, a_jouer, a_ecouter):
+            while not q.empty():
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    break
+
+    flux = ouvrir_flux()
     print(f"PRET {info}", flush=True)
 
     def surveiller_stdin():
@@ -612,6 +698,23 @@ def main():
             ordre = ligne.strip()
             if ordre == "stop":
                 break
+            if ordre == "pause":
+                # « Arrêter » dans Sosie : le son est coupé, mais le modèle reste chargé et calibré.
+                # Relancer la même voix prend alors moins d'une seconde au lieu de 10 à 20.
+                fermer_flux(flux)
+                flux.clear()
+                if hasattr(conv, "reinitialiser"):
+                    conv.reinitialiser()
+                print("EN_PAUSE", flush=True)
+                continue
+            if ordre == "reprendre":
+                try:
+                    if not flux:
+                        flux.extend(ouvrir_flux())
+                    print(f"PRET {info} reprise", flush=True)
+                except Exception as e:
+                    print(f"ERREUR_REPRISE {e}", flush=True)
+                continue
             if ordre == "ptt 1":
                 transformer.set()
             elif ordre == "ptt 0":
@@ -636,12 +739,7 @@ def main():
     threading.Thread(target=surveiller_stdin, daemon=True).start()
     while not arret.is_set():
         time.sleep(0.2)
-    for f in flux:
-        try:
-            f.stop()
-            f.close()
-        except Exception:
-            pass
+    fermer_flux(flux)
     print("ARRETE", flush=True)
 
 

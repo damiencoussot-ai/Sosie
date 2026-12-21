@@ -371,7 +371,7 @@ def ui_supprimer_voix(profil, confirme):
         sb.activer_raccourcis()
     profils = lister_profils()
     maj = gr.update(choices=profils, value=None)
-    if voix_direct.actif and voix_direct.profil == profil:
+    if voix_direct.vivant and voix_direct.profil == profil:
         pousse.desactiver()
         voix_direct.arreter()
     return msg, maj, maj, maj, maj, maj, False, tableau_pads(), gr.update(choices=choix_pads(), value=None)
@@ -887,9 +887,15 @@ def ui_essai_rendu(profil, micro, hauteur, fidelite):
     return str(brut), str(rendu), "▶ Compare : ta vraie voix, puis la sienne. Ajuste et réessaie si besoin."
 
 
+def _garder_voix() -> bool:
+    """Garder le modèle de la voix en direct prêt après « Arrêter » : seulement si la carte a la place
+    (PC puissant). Sinon, la mémoire de la carte est rendue tout de suite pour le reste (et pour le jeu)."""
+    return getattr(moteur, "niveau", "") == "puissant"
+
+
 def ui_voix_direct_stop():
     pousse.desactiver()
-    return voix_direct.arreter()
+    return voix_direct.arreter(garder=_garder_voix())
 
 
 _relance_auto_faite = {"oui": False}
@@ -908,7 +914,7 @@ def ui_surveiller_direct():
                 "« 🔄 Relancer le son ».", _statut_brut())
     if sb.actif:
         _relance_auto_faite["oui"] = False
-    if voix_direct.proc is not None and not voix_direct.actif:
+    if voix_direct.proc is not None and not voix_direct.vivant:
         derniere = voix_direct.lignes[-1] if voix_direct.lignes else ""
         pousse.desactiver()
         voix_direct.arreter()
@@ -960,7 +966,7 @@ def _voix_directe_fond(profil: str):
 def lancer_voix_directe(profil: str) -> str:
     if not profil or profil == "-":
         pousse.desactiver()
-        voix_direct.arreter()
+        voix_direct.arreter(garder=_garder_voix())
         return "Voix en direct arrêtée : ta vraie voix repasse."
     if profil not in lister_profils():
         return f"⚠️ La voix « {profil} » n'existe plus."
@@ -1023,8 +1029,8 @@ def basculer_mode_jeu(activer: bool | None = None) -> str:
             _mode_jeu["message"] = "🎮 Mode jeu activé : " + ", ".join(morceaux) + "."
         else:
             pousse.desactiver()
-            if voix_direct.proc is not None or voix_direct.actif:
-                voix_direct.arreter()
+            if voix_direct.vivant:
+                voix_direct.arreter(garder=_garder_voix())
             sb.tout_couper()
             taper.desactiver()
             _mode_jeu["actif"] = False

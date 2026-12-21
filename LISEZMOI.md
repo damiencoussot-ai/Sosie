@@ -50,6 +50,12 @@ Pour les curieux : le moteur se trouve dans `%LOCALAPPDATA%\Programs\Sosie\moteu
 - **Assistant du premier lancement** : 3 écrans (le micro virtuel VB-Cable, ta première voix, le réglage de Discord avec un schéma).
 - **Mode 😊 Simple / 🛠️ Expert** (en haut à droite) : en simple, seulement l'essentiel ; en expert, tous les réglages (latence, seuils, périphériques, puissance…).
 
+## Nouveautés 1.4.3 : la voix en direct se lance bien plus vite
+
+- **Relance instantanée** : « Arrêter » (ou couper le Mode jeu) coupe le son mais garde la voix prête pendant 15 minutes. La réactiver prend moins d'une seconde au lieu de 10 à 20 secondes (sur un PC puissant ; ailleurs, la mémoire de la carte est rendue tout de suite).
+- **Calibrage mémorisé** : le réglage trouvé pour ta carte est gardé. Les démarrages suivants le vérifient en un instant au lieu de tout retester.
+- Changer de voix, d'appareils ou de réactivité relance proprement le moteur (jamais une voix périmée).
+
 ## Nouveautés 1.4.2 : voix en direct plus réactive
 
 - **Réglage « Réactivité »** (🎮 En jeu → Voix en direct) : ⚡ Réactive (≈ 0,3 à 0,4 s de délai), ⚖️ Équilibrée (par défaut) ou 🎯 Fidèle (timbre le plus fin, plus de décalage). Sosie choisit ensuite le meilleur réglage que ta carte tient sans coupure.
