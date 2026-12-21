@@ -132,7 +132,8 @@ class TempsReel:
 
     @property
     def actif(self) -> bool:
-        return self.proc is not None and self.proc.poll() is None
+        p = self.proc
+        return p is not None and p.poll() is None
 
     def regler_ecoute(self, volume: float) -> bool:
         """Volume du retour de ta voix transformée dans le casque, sans couper la voix (0 = muet).
@@ -155,15 +156,16 @@ class TempsReel:
     def envoyer(self, ordre: str):
         """Ordre au moteur en marche (« ptt 1 », « ptt 0 »…). Sans effet s'il est arrêté."""
         try:
-            if self.actif:
-                self.proc.stdin.write(ordre + "\n")
-                self.proc.stdin.flush()
+            p = self.proc
+            if p is not None and p.poll() is None:
+                p.stdin.write(ordre + "\n")
+                p.stdin.flush()
         except Exception as e:
             log.warning(f"ordre « {ordre} » non transmis : {e}")
 
     def demarrer(self, profil: str, usage: str, micro: str, sortie: str, ecoute: str | None,
                  demi_tons: int, latence_ms: int, ptt: bool = False, antibruit: str = "doux",
-                 volume_ecoute: float = 0.6, fidelite: float | None = None):
+                 volume_ecoute: float = 0.6, fidelite: float | None = None, reactivite: str = "equilibree"):
         """Générateur : renvoie l'avancement, puis « en direct »."""
         valider_profil(profil)
         verifier_usage(profil, usage)
@@ -184,6 +186,7 @@ class TempsReel:
             reference, duree_ref = reference_direct(refs, fichier.parent)
             reglages = {"reference": str(reference), "micro": micro, "sortie": sortie, "ecoute": ecoute or "",
                         "prompt_s": min(15.0, duree_ref), "ptt": bool(ptt), "antibruit": antibruit,
+                        "reactivite": reactivite,
                         "volume_ecoute": float(volume_ecoute)}
             commande = [sys.executable, str(RACINE / "temps_reel_seedvc.py"), str(fichier)]
             dossier = str(DOSSIER_SEEDVC)
@@ -196,7 +199,8 @@ class TempsReel:
                         "index_rate": (0.5 if fidelite is None else float(fidelite)) if modele.get("index") else 0.0,
                         "protect": 0.33,
                         "demi_tons": int(demi_tons), "micro": micro, "sortie": sortie, "ecoute": ecoute or "",
-                        "ptt": bool(ptt), "antibruit": antibruit, "volume_ecoute": float(volume_ecoute)}
+                        "ptt": bool(ptt), "antibruit": antibruit, "volume_ecoute": float(volume_ecoute),
+                        "reactivite": reactivite}
             commande = [sys.executable, str(RACINE / "temps_reel_seedvc.py"), str(fichier)]
             dossier = str(DOSSIER_APPLIO)
             env_sup = _environnement()
@@ -221,8 +225,10 @@ class TempsReel:
             text=True, encoding="utf-8", errors="replace",
             env={**os.environ, **env_sup, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}, **options)
 
+        proc = self.proc
+
         def lire():
-            for ligne in self.proc.stdout:
+            for ligne in proc.stdout:
                 ligne = ligne.rstrip()
                 if ligne:
                     self.lignes.append(ligne)
@@ -253,9 +259,12 @@ class TempsReel:
                        + (" (voix entraînée 🎓)." if moteur == "rvc" else
                           ". Astuce : entraîne cette voix (🎤 Voix → 🎓) pour un rendu bien plus réaliste."
                           if moteur == "seedvc" else ".")
-                       + (f" Délai ≈ {delai}, qualité réglée au maximum pour ta carte." if delai else ""))
+                       + (f" Délai ≈ {delai}." if delai else ""))
                 return
-            if self.proc.poll() is not None:
+            p = self.proc
+            if p is None:                          # arrêtée pendant le démarrage (bouton Arrêter, Mode jeu)
+                raise RuntimeError("La voix en direct a été arrêtée pendant son démarrage.")
+            if p.poll() is not None:
                 erreur = next((l for l in reversed(self.lignes) if l.startswith("ERREUR")),
                               self.lignes[-1] if self.lignes else "arrêt inattendu")
                 raise RuntimeError(f"La voix en direct n'a pas pu démarrer : {erreur}")
@@ -267,18 +276,18 @@ class TempsReel:
         raise RuntimeError("Le modèle a mis trop de temps à charger.")
 
     def arreter(self) -> str:
-        if not self.proc:
+        p, self.proc = self.proc, None             # une seule fois, même si deux arrêts arrivent ensemble
+        if not p:
             return "La voix en direct n'était pas lancée."
         try:
-            if self.proc.poll() is None:
-                self.proc.stdin.write("stop\n")
-                self.proc.stdin.flush()
-                self.proc.wait(timeout=8)
+            if p.poll() is None:
+                p.stdin.write("stop\n")
+                p.stdin.flush()
+                p.wait(timeout=8)
         except Exception:
             pass
-        if self.proc.poll() is None:
-            self.proc.kill()
-        self.proc = None
+        if p.poll() is None:
+            p.kill()
         return "🔴 Voix en direct arrêtée."
 
 

@@ -95,11 +95,14 @@ def ouvrir(sd, nom: str, entree: bool, **reglages):
                 extra = sd.WasapiSettings(auto_convert=True)
             except Exception:
                 extra = None
-        try:
-            classe = sd.InputStream if entree else sd.OutputStream
-            return classe(device=index, extra_settings=extra, **reglages)
-        except Exception as e:
-            derniere = e
+        classe = sd.InputStream if entree else sd.OutputStream
+        # faible latence du pilote d'abord (le délai ressenti baisse de 30 à 80 ms), normale si refusée
+        for latence in ("low", None):
+            try:
+                options = dict(reglages, latency=latence) if latence else reglages
+                return classe(device=index, extra_settings=extra, **options)
+            except Exception as e:
+                derniere = e
     raise RuntimeError(f"{nom} refuse de s'ouvrir ({derniere})")
 
 
@@ -290,10 +293,34 @@ class Convertisseur:
 # puis on raccourcit l'extrait seulement si la carte ne suit pas.
 EXTRAITS_LONGS = [(15.0, 0.25, 15), (15.0, 0.25, 12), (15.0, 0.30, 10), (10.0, 0.25, 12), (10.0, 0.30, 10)]
 
+# Réactivité choisie dans Sosie : (extrait, bloc, pas, cfg) essayés dans l'ordre, le premier qui tient gagne.
+# Le délai ressenti ≈ 2 × bloc + 0,1 s : bloc 0,12 s ≈ 0,35 s ; 0,25 s ≈ 0,6 s.
+PROFILS_REACTIVITE = {
+    # ⚡ réactive : petits blocs d'abord, quitte à faire moins de passes (timbre un peu moins fin)
+    "reactive": [(5.0, 0.12, 8, 0.7), (5.0, 0.12, 6, 0.7), (5.0, 0.15, 8, 0.7), (5.0, 0.12, 8, 0.0),
+                 (5.0, 0.15, 6, 0.7), (5.0, 0.15, 8, 0.0), (5.0, 0.18, 6, 0.7), (5.0, 0.18, 6, 0.0),
+                 (5.0, 0.20, 6, 0.0), (5.0, 0.25, 6, 0.0), (5.0, 0.30, 4, 0.0)],
+    # ⚖️ équilibrée : le bon compromis par défaut
+    "equilibree": [(10.0, 0.18, 10, 0.7), (10.0, 0.18, 8, 0.7), (5.0, 0.15, 10, 0.7), (5.0, 0.18, 10, 0.7),
+                   (5.0, 0.18, 8, 0.7), (5.0, 0.20, 8, 0.7), (5.0, 0.18, 8, 0.0), (5.0, 0.25, 8, 0.0),
+                   (5.0, 0.30, 6, 0.0), (5.0, 0.40, 6, 0.0)],
+}
 
-def calibrer(fabrique, sr, mesurer, journal=print, prompt_max: float = 5.0, regler_prompt=None):
-    """Choisit la meilleure qualité qui tient en temps réel sur CETTE carte.
+
+def calibrer(fabrique, sr, mesurer, journal=print, prompt_max: float = 5.0, regler_prompt=None,
+             reactivite: str = "fidele"):
+    """Choisit la meilleure qualité qui tient en temps réel sur CETTE carte, selon la réactivité voulue.
     Renvoie (bloc, pas, cfg) ; la longueur d'extrait retenue est appliquée par regler_prompt."""
+    profil = PROFILS_REACTIVITE.get(reactivite)
+    if profil and regler_prompt:
+        for prompt, bloc, pas, cfg in profil:
+            regler_prompt(min(prompt, prompt_max))
+            temps = mesurer(bloc, pas, cfg)
+            journal(f"CALIBRAGE {reactivite} extrait={min(prompt, prompt_max):.0f}s bloc={bloc:.2f}s pas={pas} "
+                    f"cfg={cfg} -> {temps * 1000:.0f} ms")
+            if temps < MARGE * bloc:
+                return bloc, pas, cfg
+        regler_prompt(min(5.0, prompt_max))
     for cfg in (0.7, 0.0):                   # 0.0 : 1,5 fois plus rapide, à peine moins fidèle
         if regler_prompt and cfg == 0.7:
             for prompt, bloc, pas in EXTRAITS_LONGS:
@@ -346,10 +373,13 @@ class ConvertisseurRVC:
 CANDIDATS_RVC = [(2.0, 0.12), (2.0, 0.16), (2.0, 0.20), (1.0, 0.12), (1.0, 0.16), (1.0, 0.20), (1.0, 0.25),
                  (0.5, 0.20), (0.5, 0.25), (0.5, 0.30), (0.5, 0.40)]
 MARGE_RVC = 0.60
+# ⚡ réactive : blocs de 0,08 à 0,12 s (≈ 0,25-0,35 s de délai), moins de contexte
+CANDIDATS_RVC_REACTIFS = [(1.0, 0.08), (1.0, 0.10), (0.5, 0.08), (0.5, 0.10), (1.0, 0.12), (0.5, 0.12)]
 
 
-def calibrer_rvc(mesurer, journal=print):
-    for extra, bloc in CANDIDATS_RVC:
+def calibrer_rvc(mesurer, journal=print, reactivite: str = "equilibree"):
+    liste = CANDIDATS_RVC_REACTIFS + CANDIDATS_RVC if reactivite == "reactive" else CANDIDATS_RVC
+    for extra, bloc in liste:
         temps = mesurer(extra, bloc)
         journal(f"CALIBRAGE contexte={extra:.1f}s bloc={bloc:.2f}s -> {temps * 1000:.0f} ms")
         if temps < MARGE_RVC * bloc:
@@ -387,7 +417,7 @@ def charger_rvc(cfg: dict):
         return (time.perf_counter() - t0) / 3
 
     print("CALIBRAGE en cours (quelques secondes)", flush=True)
-    extra, bloc_s = calibrer_rvc(mesurer)
+    extra, bloc_s = calibrer_rvc(mesurer, reactivite=cfg.get("reactivite", "equilibree"))
     conv = ConvertisseurRVC(vc, sr, bloc_s, extra, reglages)
     for buffer in (vc.vc_model.audio_buffer, vc.vc_model.convert_buffer, vc.vc_model.pitch_buffer,
                    vc.vc_model.pitchf_buffer, vc.sola_buffer):
@@ -440,7 +470,8 @@ def charger_seedvc(cfg: dict):
 
     print("CALIBRAGE en cours (quelques secondes)", flush=True)
     bloc_s, pas, c = calibrer(Convertisseur, sr, mesurer, prompt_max=prompt_max,
-                              regler_prompt=lambda p: reglage.update(prompt=p))
+                              regler_prompt=lambda p: reglage.update(prompt=p),
+                              reactivite=cfg.get("reactivite", "equilibree"))
     reglage.update(pas=pas, cfg=c)
     conv = Convertisseur(infer, sr, bloc_s)
     delai = int((2 * bloc_s + 0.02) * 1000 + 100)
@@ -484,8 +515,17 @@ def main():
         pousser(a_traiter, indata[:, 0].copy())
 
     def lecteur(q, gain):
+        avance = {"n": 0}
+
         def rappel(outdata, frames, temps, statut):
             try:
+                # Un bloc d'avance en trop qui DURE (plus de 8 tours) = du retard installé : on le rattrape.
+                # Un bloc d'avance passager (gigue normale) est laissé tranquille : pas de petits sauts.
+                avance["n"] = avance["n"] + 1 if q.qsize() >= 2 else 0
+                if avance["n"] > 8 or q.qsize() >= 3:
+                    while q.qsize() >= 2:
+                        q.get_nowait()
+                    avance["n"] = 0
                 x = q.get_nowait()
             except queue.Empty:
                 x = np.zeros(frames, dtype=np.float32)
@@ -523,6 +563,13 @@ def main():
                 bloc = a_traiter.get(timeout=0.5)
             except queue.Empty:
                 continue
+            # Retard accumulé (le PC a eu un à-coup) : on rattrape tout de suite au lieu de garder ce
+            # décalage pour le reste de la partie. Le bloc sauté est un minuscule saut, le retard, lui, durait.
+            while a_traiter.qsize() >= 3:
+                try:
+                    bloc = a_traiter.get_nowait()
+                except queue.Empty:
+                    break
             maintenant_transforme = transformer.is_set()
             if niveau.micro_sature(bloc) and time.time() - alerte["micro"] > 30:
                 alerte["micro"] = time.time()

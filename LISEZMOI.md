@@ -50,6 +50,14 @@ Pour les curieux : le moteur se trouve dans `%LOCALAPPDATA%\Programs\Sosie\moteu
 - **Assistant du premier lancement** : 3 écrans (le micro virtuel VB-Cable, ta première voix, le réglage de Discord avec un schéma).
 - **Mode 😊 Simple / 🛠️ Expert** (en haut à droite) : en simple, seulement l'essentiel ; en expert, tous les réglages (latence, seuils, périphériques, puissance…).
 
+## Nouveautés 1.4.2 : voix en direct plus réactive
+
+- **Réglage « Réactivité »** (🎮 En jeu → Voix en direct) : ⚡ Réactive (≈ 0,3 à 0,4 s de délai), ⚖️ Équilibrée (par défaut) ou 🎯 Fidèle (timbre le plus fin, plus de décalage). Sosie choisit ensuite le meilleur réglage que ta carte tient sans coupure.
+- **Le délai ne grimpe plus au fil de la partie** : après un à-coup du PC, la voix rattrapait son retard… jamais. Maintenant, un retard qui s'installe est rattrapé automatiquement.
+- Flux audio en faible latence du pilote (30 à 80 ms de moins), avec repli automatique si le périphérique refuse.
+- La voix **entraînée** en mode ⚡ Réactive descend à des blocs de 0,08 à 0,1 s : le plus réactif de tous.
+- Correctif : arrêter la voix en direct pendant son démarrage ne provoque plus d'erreur.
+
 ## Nouveautés 1.4.1 : plus fluide, plus solide
 
 - **Interface bien plus légère** : le fond n'est plus animé et les panneaux ne sont plus floutés en temps réel (la carte graphique redessinait toute la page en permanence, ce qui ralentissait aussi le jeu). Même look, beaucoup moins de calcul.

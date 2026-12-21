@@ -787,7 +787,8 @@ def ui_voix_direct(profil, micro, cable, casque, latence, mode_ptt, touche_ptt, 
                                          retour, int(demi_tons), int(latence), ptt=ptt,
                                          antibruit=ANTIBRUIT.get(antibruit, "doux"),
                                          volume_ecoute=float(r.get("volume_ecoute_direct", 0.6)),
-                                         fidelite=fin.get("fidelite")):
+                                         fidelite=fin.get("fidelite"),
+                                         reactivite=REACTIVITES.get(r.get("reactivite"), "equilibree")):
             yield etat
         if voix_direct.actif:
             # retenue pour le Mode jeu et le menu de l'icône : « reprendre la même voix » en un clic
@@ -851,6 +852,17 @@ def ui_reglage_fin_auto(profil):
     if voix_direct.actif and voix_direct.profil == profil:
         voix_direct.regler_fin(auto, 0.5)
     return h, f, "↺ Réglages automatiques remis."
+
+
+REACTIVITES = {"⚡ Réactive (≈ 0,3 s)": "reactive", "⚖️ Équilibrée": "equilibree",
+               "🎯 Fidèle (plus de décalage)": "fidele"}
+
+
+def ui_reactivite(choix):
+    sauver_reglages({**reglages(), "reactivite": choix})
+    if voix_direct.actif:
+        return "↻ Pris en compte au prochain « 🟢 Activer » (arrête puis réactive la voix en direct)."
+    return ""
 
 
 def ui_essai_rendu(profil, micro, hauteur, fidelite):
@@ -1758,6 +1770,10 @@ with gr.Blocks(title="Sosie") as app:
                                                     label="Touche à maintenir (ex. v, f8, alt, souris4)")
                         antibruit = gr.Radio(list(ANTIBRUIT), value=reglages().get("antibruit", "Doux (conseillé)"),
                                              label="Antibruit du micro (ventilo, souffle, clavier) : agit avant la transformation")
+                        reactivite = gr.Radio(list(REACTIVITES), value=reglages().get("reactivite", "⚖️ Équilibrée"),
+                                              label="Réactivité : délai entre ta parole et sa voix",
+                                              info="Réactive : la voix suit presque tout de suite, timbre un peu moins fin. "
+                                                   "Fidèle : timbre le plus fin, mais plus de décalage.")
                         with gr.Row(equal_height=True):
                             ecoute_direct = gr.Checkbox(value=reglages().get("ecoute_direct", True), scale=2,
                                                         label="🎧 M'entendre dans le casque",
@@ -1974,6 +1990,7 @@ with gr.Blocks(title="Sosie") as app:
     bouton_essai_rendu.click(lambda: "🎙️ Parle maintenant, 6 secondes…", None, msg_fin).then(
         ui_essai_rendu, [profil_direct, entree_micro, hauteur_fin, fidelite_fin], [essai_brut, essai_rendu, msg_fin])
     ecoute_direct.change(ui_ecoute_direct, [ecoute_direct, volume_ecoute_direct], msg_ecoute_direct)
+    reactivite.change(ui_reactivite, reactivite, msg_ecoute_direct)
     volume_ecoute_direct.release(ui_ecoute_direct, [ecoute_direct, volume_ecoute_direct], msg_ecoute_direct)
     surveillance.tick(ui_tick, nb_captures, [etat_vd, statut, etat_taper, etat_capture, liste_captures,
                                              nb_captures, ecoute_capture, msg_mode_jeu, bouton_mode_jeu],
