@@ -1,0 +1,13 @@
+OK      icône intégrée
+OK      logo intégré
+Dossier du moteur : D:\a\Sosie\Sosie\publie\moteur (pas encore installé : normal à la compilation)
+OK      écran « 1-demarrage » dessiné
+OK      écran « 2-installation » dessiné
+OK      écran « 3-erreur » dessiné
+OK      fenêtre principale construite
+OK      lecture de l'état du moteur
+OK      état du moteur illisible ignoré
+OK      démarrage avec Windows : activer puis désactiver
+OK      comparaison des versions
+OK      recherche de mise à jour sans erreur : rien de plus récent ou dépôt privé
+Auto-contrôle réussi
